@@ -1,0 +1,26 @@
+# Node / Electron
+node_modules/
+*.log
+npm-debug.log*
+
+# Agent Orchestrator local session state
+.ao/
+
+# AO reviewer scratch output. The reviewer agent runs inside the worker's
+# worktree; its review writeup must never be committed onto the worker branch.
+/review.md
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Editor / IDE
+.vscode/
+.idea/
+.cursor/
+*.swp
+*~
+
+# OS
+.DS_Store
