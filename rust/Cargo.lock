@@ -1344,6 +1344,7 @@ dependencies = [
  "lettre",
  "mail-parser",
  "orc-acp",
+ "orc-claude",
  "orc-store",
  "process-wrap",
  "reqwest",

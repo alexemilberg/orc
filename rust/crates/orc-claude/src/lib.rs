@@ -20,6 +20,7 @@ pub mod background;
 pub mod cli;
 pub mod convert;
 pub mod fence;
+pub mod history;
 pub mod settings;
 pub mod tools;
 pub mod transcript;

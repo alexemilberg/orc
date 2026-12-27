@@ -19,6 +19,7 @@ pub mod clone;
 pub mod commands;
 pub mod device_tokens;
 pub mod diff_stats;
+pub mod elsewhere;
 pub mod envelope;
 pub mod events;
 pub mod file_diff;

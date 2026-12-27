@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 orc-acp.workspace = true
+orc-claude.workspace = true
 orc-store.workspace = true
 process-wrap.workspace = true
 anyhow.workspace = true

@@ -537,6 +537,13 @@ export function useConversation(sessionId: string, daemon: DaemonState): { conve
 		if (daemonKey) refresh();
 	}, [sessionId, daemonKey, refresh]);
 
+	// The chat may have gone on in Claude Code itself, which sends no event: look when the user comes back.
+	useEffect(() => {
+		if (!daemonKey) return;
+		window.addEventListener("focus", refresh);
+		return () => window.removeEventListener("focus", refresh);
+	}, [daemonKey, refresh]);
+
 	useDaemonEvents((event) => {
 		if (event.sessionId === sessionId) refresh();
 	});

@@ -122,6 +122,45 @@ pub fn get_turn(conn: &Connection, id: &str) -> Result<Option<TurnRecord>> {
     .context("get turn")
 }
 
+/// A session's turns, in `sequence` order.
+pub fn list_turns(conn: &Connection, session_id: &str) -> Result<Vec<TurnRecord>> {
+    query(
+        conn,
+        "SELECT * FROM conversation_turns WHERE session_id = ?1 ORDER BY sequence",
+        session_id,
+        turn_from_row,
+    )
+}
+
+/// Moves everything from sequence `first` to the end of a session's
+/// conversation to just before what is at sequence `before`.
+pub fn move_before(conn: &Connection, session_id: &str, first: i64, before: i64) -> Result<()> {
+    let last: i64 = conn
+        .query_row(
+            "SELECT latest_sequence FROM sessions WHERE id = ?1",
+            [session_id],
+            |r| r.get(0),
+        )
+        .context("latest sequence")?;
+    for table in [
+        "conversation_turns",
+        "conversation_messages",
+        "conversation_activities",
+    ] {
+        conn.execute(
+            &format!(
+                "UPDATE {table} SET sequence = CASE
+                     WHEN sequence >= ?2 THEN sequence - (?2 - ?3)
+                     ELSE sequence + (?4 - ?2 + 1) END
+                 WHERE session_id = ?1 AND sequence >= ?3"
+            ),
+            params![session_id, first, before, last],
+        )
+        .with_context(|| format!("reorder {table}"))?;
+    }
+    Ok(())
+}
+
 pub fn start_turn(conn: &Connection, id: &str, now: DateTime<Utc>) -> Result<()> {
     conn.execute(
         "UPDATE conversation_turns SET state = 'running', started_at = ?2 WHERE id = ?1",
@@ -469,12 +508,7 @@ pub fn close_open_activities(
 // ── Reading ─────────────────────────────────────────────────────────────────
 
 pub fn load(conn: &Connection, session_id: &str) -> Result<Conversation> {
-    let turns = query(
-        conn,
-        "SELECT * FROM conversation_turns WHERE session_id = ?1 ORDER BY sequence",
-        session_id,
-        turn_from_row,
-    )?;
+    let turns = list_turns(conn, session_id)?;
     let messages = query(
         conn,
         "SELECT * FROM conversation_messages WHERE session_id = ?1 ORDER BY sequence",

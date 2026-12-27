@@ -29,7 +29,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use orc_acp::{
     AcpError, AgentProcess, Client, ConfigOption, Incoming, LaunchSpec, McpServer,
     PermissionOutcome, PermissionResponder, Prompt, SessionUpdate, StopReason, ToolCall,
@@ -1356,7 +1356,7 @@ impl Actor {
                 let thought = running.thought_id.take();
                 self.commit(move |c| {
                     close_thought(c, thought)?;
-                    insert_tool(c, &sid, &turn, &call)
+                    insert_tool(c, &sid, &turn, &call, Utc::now())
                 })
                 .await;
             }
@@ -1366,7 +1366,7 @@ impl Actor {
                 let finished = matches!(change.status.as_deref(), Some("completed" | "failed"));
                 let write = move |c: &Connection| {
                     close_thought(c, thought)?;
-                    update_tool(c, &sid, &turn, &change)
+                    update_tool(c, &sid, &turn, &change, Utc::now())
                 };
                 if finished {
                     self.commit(write).await
@@ -1655,7 +1655,13 @@ fn addresses(texts: &[String]) -> String {
         .join(" ")
 }
 
-fn insert_tool(c: &Connection, session: &str, turn: &str, call: &ToolCall) -> anyhow::Result<()> {
+pub(crate) fn insert_tool(
+    c: &Connection,
+    session: &str,
+    turn: &str,
+    call: &ToolCall,
+    now: DateTime<Utc>,
+) -> anyhow::Result<()> {
     let summary = if call.title.trim().is_empty() {
         "Tool call".to_string()
     } else {
@@ -1674,16 +1680,17 @@ fn insert_tool(c: &Connection, session: &str, turn: &str, call: &ToolCall) -> an
             request_id: "",
             provider_item_id: &call.tool_call_id,
         },
-        Utc::now(),
+        now,
     )?;
     Ok(())
 }
 
-fn update_tool(
+pub(crate) fn update_tool(
     c: &Connection,
     session: &str,
     turn: &str,
     change: &ToolCallUpdate,
+    now: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let Some(existing) = conversation::find_by_provider_item(c, session, &change.tool_call_id)?
     else {
@@ -1698,7 +1705,7 @@ fn update_tool(
             locations: change.locations.clone().unwrap_or_default(),
             diffs: change.diffs.clone().unwrap_or_default(),
         };
-        return insert_tool(c, session, turn, &call);
+        return insert_tool(c, session, turn, &call, now);
     };
     let mut detail = existing.detail;
     if !detail.is_object() {
@@ -1737,7 +1744,7 @@ fn update_tool(
             summary,
             detail: Some(detail),
         },
-        Utc::now(),
+        now,
     )
 }
 

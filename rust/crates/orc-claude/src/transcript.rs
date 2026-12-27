@@ -35,7 +35,12 @@ pub fn sanitize(path: &str) -> String {
 
 /// The transcript of session `id` started in `cwd`, if there is one.
 pub fn find(cwd: &Path, id: &str) -> Option<PathBuf> {
-    let projects = config_dir()?.join("projects");
+    find_in(&config_dir()?, cwd, id)
+}
+
+/// [`find`] in another configuration folder.
+pub fn find_in(config: &Path, cwd: &Path, id: &str) -> Option<PathBuf> {
+    let projects = config.join("projects");
     let file = format!("{id}.jsonl");
     let name = sanitize(&cwd.to_string_lossy());
     if name.len() <= MAX_SANITIZED {
@@ -147,7 +152,7 @@ fn first_prompt(entries: &[Value]) -> Option<String> {
     command
 }
 
-fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
+pub(crate) fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
     let start = text.find(open)? + open.len();
     let end = text[start..].find(close)? + start;
     Some(&text[start..end])
@@ -170,14 +175,32 @@ fn is_markup(text: &str) -> bool {
 /// `assistant` entries that leads to the latest one (so rewound branches are
 /// left out), without meta messages, compaction summaries or side chains.
 pub fn main_chain(entries: &[Value]) -> Vec<&Value> {
+    chain(entries, false)
+        .into_iter()
+        .filter(|e| is_message(e))
+        .collect()
+}
+
+/// As [`main_chain`], with what was said before the conversation was
+/// compacted, and with attachments (a prompt sent while a turn ran is one).
+pub fn whole_chain(entries: &[Value]) -> Vec<&Value> {
+    chain(entries, true)
+}
+
+fn is_message(e: &Value) -> bool {
+    (e["type"] == "user" || e["type"] == "assistant") && e["isSidechain"].as_bool() != Some(true)
+}
+
+fn is_result(e: &Value) -> bool {
+    let blocks = e["message"]["content"].as_array();
+    e["type"] == "user" && blocks.is_some_and(|b| b.iter().any(|b| b["type"] == "tool_result"))
+}
+
+fn chain(entries: &[Value], across_compactions: bool) -> Vec<&Value> {
     let by_uuid: HashMap<&str, &Value> = entries
         .iter()
         .filter_map(|e| e["uuid"].as_str().map(|u| (u, e)))
         .collect();
-    let is_message = |e: &Value| {
-        (e["type"] == "user" || e["type"] == "assistant")
-            && e["isSidechain"].as_bool() != Some(true)
-    };
     let Some(mut entry) = entries.iter().rev().find(|e| is_message(e)) else {
         return vec![];
     };
@@ -190,16 +213,36 @@ pub fn main_chain(entries: &[Value]) -> Vec<&Value> {
             break;
         }
         chain.push(entry);
-        match entry["parentUuid"].as_str().and_then(|p| by_uuid.get(p)) {
+        let parent = entry["parentUuid"].as_str().or_else(|| {
+            entry["logicalParentUuid"]
+                .as_str()
+                .filter(|_| across_compactions)
+        });
+        match parent.and_then(|p| by_uuid.get(p)) {
             Some(parent) => entry = parent,
             None => break,
         }
     }
     chain.reverse();
+    // Of tool calls made at once only the last one's result leads on; the
+    // others' hang off their own calls.
+    let mut beside: HashMap<&str, Vec<&Value>> = HashMap::new();
+    for e in entries.iter().filter(|e| is_message(e) && is_result(e)) {
+        if let (Some(uuid), Some(parent)) = (e["uuid"].as_str(), e["parentUuid"].as_str())
+            && !seen.contains(uuid)
+            && seen.contains(parent)
+        {
+            beside.entry(parent).or_default().push(e);
+        }
+    }
     chain
         .into_iter()
+        .flat_map(|e| {
+            let results = e["uuid"].as_str().and_then(|u| beside.remove(u));
+            std::iter::once(e).chain(results.unwrap_or_default())
+        })
         .filter(|e| {
-            is_message(e)
+            e["isSidechain"].as_bool() != Some(true)
                 && e["isMeta"].as_bool() != Some(true)
                 && e["isCompactSummary"].as_bool() != Some(true)
         })
