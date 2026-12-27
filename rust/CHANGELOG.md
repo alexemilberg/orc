@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.41.0](https://github.com/alexemilberg/orc/compare/orc-v0.40.0...orc-v0.41.0) (2026-12-27)
+
+
+### Features
+
+* **desktop:** tidy the sidebar and title bar, and raise text sizes ([5600679](https://github.com/alexemilberg/orc/commit/5600679e29c6a555d99d3c197322da79a9cc9451))
+* **desktop:** tidy the sidebar and title bar, and raise text sizes ([ef691c4](https://github.com/alexemilberg/orc/commit/ef691c409748a1837f670debd56de6f2e6a2241f))
+
 ## [0.40.0](https://github.com/alexemilberg/orc/compare/orc-v0.39.0...orc-v0.40.0) (2026-12-27)
 
 
