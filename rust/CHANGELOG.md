@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.40.0](https://github.com/alexemilberg/orc/compare/orc-v0.39.0...orc-v0.40.0) (2026-12-27)
+
+
+### Features
+
+* show what was said in Claude Code in the chat ([8fe8023](https://github.com/alexemilberg/orc/commit/8fe80232c2fab71df0326cf375912d95f0defede))
+* show what was said in Claude Code in the chat ([17bf41e](https://github.com/alexemilberg/orc/commit/17bf41e0ea57c7837208b90f9732be789eefe7d5))
+
 ## [0.39.0](https://github.com/alexemilberg/agent-orchestrator-forgejo/compare/orc-v0.38.0...orc-v0.39.0) (2026-12-26)
 
 
