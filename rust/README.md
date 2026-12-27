@@ -47,8 +47,10 @@ model and permission pickers and a context-window ring in the composers (see
 rail on the right of each chat, after the main app's session inspector: the
 chat's status and current turn, its plan, the files it changed, its five latest
 commands, edits and permission requests (a click scrolls the chat to that
-step), and its branch and worktree. It is worked out from the conversation
-snapshot, needs no endpoint of its own, and can be hidden or resized. Ctrl+B
+step), and its branch and worktree, all worked out from the conversation
+snapshot; and, for Claude Code, the shells and subagents it left running in the
+background, with a shell's output and a stop button (`.../background-tasks`,
+asked for only while the rail shows). It can be hidden or resized. Ctrl+B
 (Cmd+B on macOS) shows or hides the project sidebar, Ctrl+Shift+B the Details
 rail. The sidebar shows Claude's five-hour and weekly usage limits (see
 [Usage limits](#usage-limits)).
@@ -99,6 +101,9 @@ are listed in this file.
 | `GET /api/v1/sessions/{id}/conversation/messages/{messageId}/images/{index}` | token | Rust-only: one image of a message → `{mimeType, data}` |
 | `POST /api/v1/sessions/{id}/conversation/interrupt` | token | Cancels the running turn → 204 |
 | `POST /api/v1/sessions/{id}/conversation/approvals/{requestId}/resolve` | token | `{decisionId}` (one of the offered option ids) → 204; Rust-only `answers` for a question request (see Questions below) |
+| `GET /api/v1/sessions/{id}/background-tasks` | token | `BackgroundTasksResponse`: the shells and subagents Claude Code runs in the background (ended ones stay listed for 30 s). `availability: "unavailable"` with no tasks when the agent is not running or does not report them |
+| `GET /api/v1/sessions/{id}/background-tasks/{taskId}/output` | token | `BackgroundTaskOutputResponse`: the last 200 lines (64 KB at most) of a background shell's output, terminal escapes removed |
+| `POST /api/v1/sessions/{id}/background-tasks/{taskId}/stop` | token | → 204; 409 `BACKGROUND_TASK_NOT_STOPPABLE` when it is not running |
 | `GET /api/v1/schedules[?project=]` | token | Rust-only: `{schedules: Schedule[]}`, oldest first. See [Schedules](#schedules) |
 | `POST /api/v1/schedules` | token | Rust-only: `{projectId, prompt, cron \| runAt, timezone?, name?, sessionId?, harness?, model?, permissionMode?, planMode?, enabled?}`, or `{kind: "chat", prompt, …}` without `projectId` for plain chats, or `{kind: "bot", sessionId, prompt, …}` for a bot's [routine](#bots) → 201 `{schedule}` |
 | `GET /api/v1/schedules/{id}`, `PATCH`, `DELETE` | token | Rust-only: `{schedule}`; `PATCH` takes the same fields but `projectId` and `sessionId` → `{schedule}`; `DELETE` → 204 (its runs go too) |
