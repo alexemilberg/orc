@@ -89,6 +89,7 @@ export function Sidebar({
 	unseenChats: ReadonlySet<string>;
 	selectedSessionId: string | null;
 	adding: boolean;
+	/** The current mode's start page. */
 	onHome: () => void;
 	/** The idea board is on screen. */
 	boardSelected: boolean;
@@ -265,21 +266,10 @@ export function Sidebar({
 		>
 			<SidebarResizeHandle width={width} onResize={(next) => setWidth(next, false)} onResizeEnd={saveWidth} />
 			{/* The toggle leads the row, so it sits where the page header's show button does when the sidebar is hidden. */}
-			<div className="flex h-9 shrink-0 items-center pl-1.5">
+			<div className="flex h-9 shrink-0 items-center justify-between px-1.5">
 				{/* While peeking, the button keeps the sidebar open. */}
 				<SidebarToggle when={peek ? "closed" : "open"} />
-				<button
-					type="button"
-					data-sidebar-brand
-					onClick={onHome}
-					className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-3 pl-1.5 text-left text-control outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-				>
-					<span className="font-semibold">orc</span>
-				</button>
-			</div>
-
-			<div className="shrink-0 px-1.5 pb-1.5">
-				<ModeSwitch mode={mode} />
+				<ModeSwitch mode={mode} onHome={onHome} />
 			</div>
 
 			{mode === "bots" ? (
@@ -406,9 +396,9 @@ export function Sidebar({
 
 			{ready ? <UsageMeters usage={usage} /> : null}
 
-			<div className="group/footer flex h-9 shrink-0 items-center gap-2 border-t border-border pr-1.5 pl-3 text-caption text-muted-foreground">
+			<div className="group/footer flex h-9 shrink-0 items-center gap-1 border-t border-border pr-1.5 pl-3 text-caption text-muted-foreground">
 				<StatusGlyph state={overallState(daemons)} />
-				<span className="min-w-0 flex-1 truncate" title={(daemons ?? []).map((d) => `${d.label}: ${statusLabel(d.state)}`).join("\n") || daemonsLabel(daemons)}>
+				<span className="min-w-0 flex-1 truncate pl-1" title={(daemons ?? []).map((d) => `${d.label}: ${statusLabel(d.state)}`).join("\n") || daemonsLabel(daemons)}>
 					{daemonsLabel(daemons)}
 				</span>
 				<UpdateControl />
@@ -428,15 +418,15 @@ export function Sidebar({
 	);
 }
 
-/** Code, Chat or Bots: which chats the app shows. They never mix. */
-function ModeSwitch({ mode }: { mode: AppMode }) {
+/** Code, Chat or Bots: which chats the app shows. They never mix. Choosing the current one goes to its start page. */
+function ModeSwitch({ mode, onHome }: { mode: AppMode; onHome: () => void }) {
 	const options: { value: AppMode; label: string; Icon: typeof Code2 }[] = [
 		{ value: "code", label: "Code", Icon: Code2 },
 		{ value: "chat", label: "Chat", Icon: MessagesSquare },
 		{ value: "bots", label: "Bots", Icon: Bot },
 	];
 	return (
-		<div role="radiogroup" aria-label="Mode" className="@container flex h-8 items-center gap-0.5 rounded-md bg-foreground/[0.05] p-0.5">
+		<div role="radiogroup" aria-label="Mode" className="ml-auto flex h-7 shrink-0 items-center gap-0.5 rounded-md bg-foreground/[0.05] p-0.5">
 			{options.map(({ value, label, Icon }) => {
 				const checked = value === mode;
 				return (
@@ -445,15 +435,15 @@ function ModeSwitch({ mode }: { mode: AppMode }) {
 						type="button"
 						role="radio"
 						aria-checked={checked}
-						onClick={() => setAppMode(value)}
+						aria-label={label}
+						title={label}
+						onClick={() => (checked ? onHome() : setAppMode(value))}
 						className={cn(
-							"flex h-full flex-1 items-center justify-center gap-1.5 rounded-[5px] text-control text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
+							"flex h-full w-7 items-center justify-center rounded-[5px] text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
 							checked ? "bg-interactive-active text-foreground" : "hover:text-foreground",
 						)}
 					>
-						{/* The narrowest sidebar has room for the words only. */}
-						<Icon aria-hidden size={14} className="hidden @min-[190px]:block" />
-						{label}
+						<Icon aria-hidden size={14} />
 					</button>
 				);
 			})}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentAccount } from "../../shared/bridge";
-import { formatCountdown, formatResetTime, limitSeverity, planLabel, roundPercent, usageView } from "./usage-limits";
+import { formatCountdown, formatResetTime, fullestWindow, limitSeverity, planLabel, roundPercent, usageView } from "./usage-limits";
 
 const NOW = new Date("2026-12-08T13:24:00Z");
 
@@ -104,5 +104,17 @@ describe("usageView", () => {
 		expect(usageView(account({ signedIn: false, problemKind: "other_login" }), null)).toMatchObject({ text: "Sign in to Claude Code to see limits" });
 		expect(usageView(account({ problem: "timed out", problemKind: "unavailable" }), null)).toMatchObject({ text: "Limits unavailable", detail: "timed out" });
 		expect(usageView(account({ limits: { fetchedAt: NOW.toISOString(), windows: [] } }), null)).toMatchObject({ text: "No usage limits on this plan" });
+	});
+});
+
+describe("fullestWindow", () => {
+	it("picks the limit closest to running out, the first on a tie", () => {
+		const windows = [
+			{ id: "five_hour", label: "Session (5h)", usedPercent: 40 },
+			{ id: "seven_day", label: "Weekly", usedPercent: 82 },
+			{ id: "seven_day_opus", label: "Opus", usedPercent: 82 },
+		];
+		expect(fullestWindow(windows)?.id).toBe("seven_day");
+		expect(fullestWindow([])).toBeNull();
 	});
 });

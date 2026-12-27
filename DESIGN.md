@@ -117,13 +117,15 @@ Sidebar and inspector share `ResizeHandle`. Do not regress:
 
 The sidebar brand mark/name is the home control. Click navigates home. Do **not** add hover or focus fill behind the brand (`[data-sidebar-brand]` opts out of `.sidebar-focusless` wash in `styles.css`).
 
+**orc (`rust/desktop`):** the sidebar has no brand. Its top row holds the sidebar toggle on the left and the icon-only Code/Chat/Bots switch on the right; clicking the current mode goes to its start page. The app's name is centered in the window's title bar.
+
 ## 4. Navigation and project rows
 
 The sidebar is a compact directory, not a second dashboard.
 
 - Use a quiet sentence-case section label only when a section needs disambiguation. Prefer no label to ornamental chrome. Never use ALL CAPS labels.
 - Projects form one shared list container: no card gap and no individual row border. Use a subtle divider only between sibling rows.
-- Project rows are compact: 28–32px visual height in expanded rail, 12–13px label text, and 14px folder/provider icon. Keep the hit target at least 32px high.
+- Project rows are compact: 28–32px visual height in expanded rail, 13–14px label text, and 14px folder/provider icon. Keep the hit target at least 32px high.
 - Project icon/avatar and label are the primary scan anchors. Do not place status pills, branches, diffs, or PR counts in the row by default.
 - Expanded sessions are visibly children through indentation and reduced contrast, never through heavy nesting or permanent decorative rails.
 - The active project/session uses restrained surface contrast plus a clear selection cue; blue is acceptable for focus/active edge, not as a broad row fill.
@@ -223,13 +225,13 @@ Use the font tokens. On macOS they resolve to the system faces (SF Pro / SF Mono
 | Role | Token | Intended use |
 | --- | --- | --- |
 | Nano | 8px | exceptional compact rail chrome only |
-| Micro | 10px / `--font-size-xs` | compact metadata and tight pills |
-| Caption | 11px / `--font-size-caption` | lane labels, secondary labels, compact metadata |
-| Secondary | 12px / `--font-size-sm` | helper copy and compact list detail |
-| Dense control | 13px / `--font-size-base` | buttons, board controls, project rows |
-| Body | 14px / `--font-size-md` | readable prose and normal UI content |
-| Dialog title | 15px / `--font-size-subtitle` | modal and section titles |
-| Empty state | 17px / `--font-size-heading-sm` | short guidance headings |
+| Micro | 11px / `--font-size-xs` | compact metadata and tight pills |
+| Caption | 12px / `--font-size-caption` | lane labels, secondary labels, compact metadata |
+| Secondary | 13px / `--font-size-sm` | helper copy and compact list detail |
+| Dense control | 14px / `--font-size-base` | buttons, board controls, project rows |
+| Body | 15px / `--font-size-md` | readable prose and normal UI content |
+| Dialog title | 16px / `--font-size-subtitle` | modal and section titles |
+| Empty state | 18px / `--font-size-heading-sm` | short guidance headings |
 | Page heading | 21–22px | route-level title only |
 
 Use sentence case everywhere a user reads or acts: page titles, buttons, menu items, field labels, section labels, statuses, and compact metadata. Mono is for code-like values (branches, paths, repository URLs, commands, aligned numbers), not for making ordinary UI feel technical. Never use ALL CAPS labels.

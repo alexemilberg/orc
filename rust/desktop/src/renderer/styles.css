@@ -29,7 +29,7 @@
 	--text-label: var(--font-size-sm);
 	--text-body: var(--font-size-md);
 
-	/* Typography — token-named half-steps (text-control = dense 13px chrome) */
+	/* Typography — token-named half-steps (text-control = dense 14px chrome) */
 	--text-glyph-xs: var(--font-size-glyph-xs);
 	--text-nano: var(--font-size-nano);
 	--text-glyph: var(--font-size-glyph);
@@ -905,6 +905,7 @@ body {
 }
 
 .window-frame__header {
+	position: relative;
 	display: flex;
 	height: var(--size-window-titlebar);
 	flex-shrink: 0;
@@ -943,21 +944,22 @@ body {
 	-webkit-app-region: no-drag;
 }
 
-.window-frame[data-platform="darwin"] .window-frame__title,
 .window-frame[data-platform="darwin"] .window-frame__drag {
 	-webkit-app-region: drag;
 }
 
+/* Centred on the window, not on the room the caption buttons or traffic lights
+   leave. It lies over the drag area, which keeps the pointer. */
 .window-frame__title {
-	padding-left: 12px;
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	translate: -50% -50%;
+	pointer-events: none;
 	color: var(--color-text-primary);
 	font-size: var(--font-size-base);
 	font-weight: var(--font-weight-medium);
 	line-height: 1;
-}
-
-.window-frame[data-platform="darwin"] .window-frame__title {
-	padding-left: 0;
 }
 
 .window-frame__drag {
