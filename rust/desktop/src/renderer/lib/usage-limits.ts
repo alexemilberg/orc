@@ -61,6 +61,11 @@ function ordered(windows: readonly AgentAccountLimitWindow[]): AgentAccountLimit
 		.map(({ w }) => w);
 }
 
+/** The window closest to its limit, which stands for all of them while the meters are folded. */
+export function fullestWindow(windows: readonly AgentAccountLimitWindow[]): AgentAccountLimitWindow | null {
+	return windows.reduce<AgentAccountLimitWindow | null>((most, w) => (most && most.usedPercent >= w.usedPercent ? most : w), null);
+}
+
 export function usageView(account: AgentAccount | null | undefined, failed: string | null): UsageView {
 	if (!account) return failed ? { kind: "message", text: "Usage unavailable", detail: failed } : { kind: "loading" };
 	const windows = account.limits?.windows ?? [];

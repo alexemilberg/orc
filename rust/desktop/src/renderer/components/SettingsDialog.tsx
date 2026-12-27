@@ -164,7 +164,7 @@ export function SettingsRow({ label, description, children }: { label: string; d
 		<div className="settings-row-bar flex-col items-stretch gap-2 @sm/pane:flex-row @sm/pane:items-center @sm/pane:gap-(--size-settings-row-icon-gap)">
 			<div className="min-w-0 flex-1">
 				<div className="text-sm leading-5 text-settings-label">{label}</div>
-				{description ? <div className="mt-0.5 text-pretty text-control leading-4 text-settings-muted">{description}</div> : null}
+				{description ? <div className="mt-0.5 text-pretty text-control leading-row text-settings-muted">{description}</div> : null}
 			</div>
 			<div className="flex max-w-full min-w-0 shrink-0 items-center @sm/pane:max-w-[60%] @sm/pane:justify-end">{children}</div>
 		</div>

@@ -474,7 +474,8 @@ The sidebar shows the windows above the daemon status: percent used, time to
 reset (the exact time on hover) and a bar that turns amber at 75% and red at
 100%, as in the main app. It reads them on start, every minute while the
 window is visible and when it comes back into view; the refresh button asks
-again now.
+again now. Click its heading to fold it to one line, which keeps the percent of
+the limit closest to running out; the choice is kept.
 
 ## Bots
 

@@ -210,7 +210,7 @@ export function ServerSection() {
 							autoComplete="off"
 							aria-describedby={`${nameId}-hint`}
 						/>
-						<p id={`${nameId}-hint`} className="text-control leading-4 text-settings-muted">
+						<p id={`${nameId}-hint`} className="text-control leading-row text-settings-muted">
 							What orc calls this server. Leave it empty to use its address.
 						</p>
 					</div>
@@ -245,7 +245,7 @@ export function ServerSection() {
 							className="font-mono"
 							aria-describedby={`${tokenId}-hint`}
 						/>
-						<p id={`${tokenId}-hint`} className="text-control leading-4 text-settings-muted">
+						<p id={`${tokenId}-hint`} className="text-control leading-row text-settings-muted">
 							Make one on the server with <code className="font-mono">orcd token create {"<name>"}</code>.
 						</p>
 					</div>
