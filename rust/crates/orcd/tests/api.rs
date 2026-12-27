@@ -1,5 +1,6 @@
 //! End-to-end API tests: a real daemon on a free port, real git repositories.
 
+use chrono::{DateTime, Utc};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -3098,6 +3099,138 @@ fn native_claude_in(config: &Path) -> AgentSettings {
         env: vec![("CLAUDE_CONFIG_DIR".into(), p(config))],
         ..native_claude()
     }
+}
+
+/// What another client (`claude --resume`, the Claude desktop app) adds to
+/// the transcript when the user goes on there: a question, a tool call and
+/// the answer. Without an `answer` its turn is still running.
+fn continue_elsewhere(file: &Path, prompt: &str, at: DateTime<Utc>, answer: Option<&str>) {
+    use std::io::Write as _;
+    let text = std::fs::read_to_string(file).unwrap();
+    let mut last = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|e| e["uuid"].as_str().map(str::to_string))
+        .next_back();
+    let tool = format!("toolu_{}", prompt.replace(' ', "_"));
+    let mut entries = vec![
+        ("user", json!({ "role": "user", "content": prompt })),
+        (
+            "assistant",
+            json!({ "role": "assistant", "stop_reason": "tool_use", "content": [
+                { "type": "tool_use", "id": tool, "name": "Bash", "input": { "command": "ls" } }] }),
+        ),
+        (
+            "user",
+            json!({ "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": tool, "content": "README.md" }] }),
+        ),
+    ];
+    if let Some(answer) = answer {
+        entries.push((
+            "assistant",
+            json!({ "role": "assistant", "stop_reason": "end_turn",
+                    "content": [{ "type": "text", "text": answer }] }),
+        ));
+    }
+    let mut out = std::fs::OpenOptions::new().append(true).open(file).unwrap();
+    for (kind, message) in entries {
+        let uuid = uuid::Uuid::new_v4().to_string();
+        let entry = json!({ "type": kind, "uuid": uuid, "parentUuid": last, "isSidechain": false,
+                            "entrypoint": "cli", "timestamp": at, "message": message });
+        writeln!(out, "{entry}").unwrap();
+        last = Some(uuid);
+    }
+}
+
+#[tokio::test]
+async fn what_was_said_in_claude_code_shows_in_the_chat() {
+    let home = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let d = Daemon::start_in(home.path().join("orcd"), native_claude_in(config.path())).await;
+    let project_id = project(&d, work.path(), "elsewhere").await;
+    let sid = spawn_chat(&d, &project_id, "hello").await;
+    wait_for(&d, &sid, "the first turn", |c| all_done(c, 1)).await;
+    let folder = std::fs::read_dir(config.path().join("projects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let file = std::fs::read_dir(folder.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+
+    // It went on in the terminal, while orc's agent stayed running.
+    continue_elsewhere(&file, "from the terminal", Utc::now(), Some("Said there."));
+    let conv = conversation(&d, &sid).await;
+    assert_eq!(texts(&conv, "user"), ["hello", "from the terminal"]);
+    assert_eq!(
+        texts(&conv, "assistant"),
+        ["You said: hello", "Said there."]
+    );
+    assert_eq!(turn_states(&conv), ["completed", "completed"]);
+    let ran = activities(&conv, "command");
+    assert_eq!(ran.len(), 1, "{conv:#}");
+    assert_eq!(ran[0]["status"], "completed");
+    // Once: not again when it is read again.
+    assert_eq!(conversation(&d, &sid).await["turns"], conv["turns"]);
+
+    // The agent did not hear that, so it is started again for the next message.
+    assert_eq!(send(&d, &sid, "back in orc").await, StatusCode::ACCEPTED);
+    let conv = wait_for(&d, &sid, "the turn after", |c| all_done(c, 3)).await;
+    assert_eq!(
+        texts(&conv, "assistant"),
+        [
+            "You said: hello",
+            "Said there.",
+            "(resumed) You said: back in orc"
+        ]
+    );
+
+    // A turn still running there waits until it has ended; one from before
+    // orc's last turn goes in front of it.
+    let before: DateTime<Utc> = conv["turns"][2]["startedAt"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let before = before - chrono::TimeDelta::milliseconds(1);
+    continue_elsewhere(&file, "earlier", before, Some("Said earlier."));
+    continue_elsewhere(&file, "still going", Utc::now(), None);
+    let conv = conversation(&d, &sid).await;
+    assert_eq!(
+        texts(&conv, "user"),
+        ["hello", "from the terminal", "earlier", "back in orc"]
+    );
+    assert_eq!(texts(&conv, "assistant")[2], "Said earlier.");
+    let mut sequences: Vec<i64> = ["turns", "messages", "activities"]
+        .iter()
+        .flat_map(|list| conv[list].as_array().unwrap())
+        .map(|i| {
+            i["sequence"]
+                .as_i64()
+                .or(i["anchorSequence"].as_i64())
+                .unwrap()
+        })
+        .collect();
+    let count = sequences.len();
+    sequences.sort_unstable();
+    sequences.dedup();
+    assert_eq!(sequences.len(), count, "each has its own place: {conv:#}");
+
+    // Everything is still there, once, after a restart.
+    d.stop().await;
+    let d = Daemon::start_in(home.path().join("orcd"), native_claude_in(config.path())).await;
+    assert_eq!(
+        conversation(&d, &sid).await["messages"],
+        conv["messages"],
+        "nothing is added twice"
+    );
+    d.stop().await;
 }
 
 #[tokio::test]

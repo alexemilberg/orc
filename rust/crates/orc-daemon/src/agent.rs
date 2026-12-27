@@ -338,6 +338,15 @@ impl AgentSettings {
         Ok(env)
     }
 
+    /// The configuration folder chats' Claude Code keeps its transcripts in.
+    pub fn transcripts_config_dir(&self) -> Option<PathBuf> {
+        self.env
+            .iter()
+            .find(|(key, _)| key == "CLAUDE_CONFIG_DIR")
+            .map(|(_, dir)| PathBuf::from(dir))
+            .or_else(orc_claude::transcript::config_dir)
+    }
+
     /// The user's own Claude Code: `claude_executable`, else `claude` on
     /// `PATH`, else `~/.local/bin/claude`.
     pub fn claude_executable(&self) -> Result<PathBuf, String> {

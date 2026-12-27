@@ -49,6 +49,7 @@ use crate::agent_tools::AgentTools;
 use crate::attachments::{Attachments, Outgoing, StagedFile};
 use crate::chat::{self, Command, driver_unavailable, new_id, updated_event};
 use crate::commands;
+use crate::elsewhere;
 use crate::envelope::ApiError;
 use crate::projects::{self, MAX_DISPLAY_NAME_LEN, Projects};
 use crate::sent;
@@ -103,8 +104,14 @@ pub struct Sessions {
     agent_tools: OnceLock<AgentTools>,
     /// See [`Self::set_bot_plugins`].
     bot_plugins: Mutex<HashMap<String, Vec<String>>>,
+    /// Each chat's transcript as last read (its size and time), and whether
+    /// its latest turn was another client's. See [`Self::catch_up`].
+    transcripts: Mutex<HashMap<String, (Stamp, bool)>>,
     me: Weak<Sessions>,
 }
+
+/// A file's size and when it was last written.
+type Stamp = (u64, Option<std::time::SystemTime>);
 
 /// `SpawnSessionRequest`, the parts this port uses.
 #[derive(Debug, Default, Deserialize)]
@@ -333,6 +340,7 @@ impl Sessions {
             end_lock: tokio::sync::Mutex::new(()),
             agent_tools: OnceLock::new(),
             bot_plugins: Mutex::default(),
+            transcripts: Mutex::default(),
             me: me.clone(),
         })
     }
@@ -1322,7 +1330,78 @@ impl Sessions {
         }
     }
 
+    /// Records what was said to a chat's agent outside orc since it was last
+    /// looked at (see [`crate::elsewhere`]). Returns whether the conversation
+    /// went on there last. A chat that is at work is left alone, and a
+    /// transcript that cannot be read never keeps the chat from being used.
+    async fn catch_up(&self, session: &SessionRecord) -> bool {
+        let resting = matches!(
+            session.activity_state.as_str(),
+            activity::IDLE | activity::EXITED
+        );
+        if !resting
+            || session.is_terminated
+            || session.provider_session_id.is_empty()
+            || Harness::of_record(&session.harness) != Harness::ClaudeCode
+            || is_bot(session)
+            || is_bot_task(session)
+        {
+            return false;
+        }
+        let Some(config) = self.agents.transcripts_config_dir() else {
+            return false;
+        };
+        let seen = self
+            .transcripts
+            .lock()
+            .expect("transcripts lock")
+            .get(&session.id)
+            .copied();
+        let cwd = PathBuf::from(&session.workspace_path);
+        let provider = session.provider_session_id.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            let path = orc_claude::transcript::find_in(&config, &cwd, &provider)?;
+            // Before reading: what is written meanwhile is read next time.
+            let meta = std::fs::metadata(&path).ok()?;
+            let stamp: Stamp = (meta.len(), meta.modified().ok());
+            if let Some((_, latest)) = seen.filter(|(s, _)| *s == stamp) {
+                return Some((stamp, latest, Vec::new()));
+            }
+            let found = elsewhere::read(&path, &cwd);
+            Some((stamp, found.latest, found.turns))
+        })
+        .await;
+        let Ok(Some((stamp, latest, turns))) = read else {
+            return false;
+        };
+        if !turns.is_empty() {
+            let id = session.id.clone();
+            let recorded = self
+                .store
+                .write(move |c| {
+                    let added = elsewhere::record(c, &id, &turns)?;
+                    let events = if added > 0 {
+                        updated_event(c, &id)?
+                    } else {
+                        Vec::new()
+                    };
+                    Ok(((), events))
+                })
+                .await;
+            if let Err(err) = recorded {
+                tracing::warn!(session = %session.id, error = %format!("{err:#}"), "could not record what was said outside orc");
+                return latest;
+            }
+        }
+        self.transcripts
+            .lock()
+            .expect("transcripts lock")
+            .insert(session.id.clone(), (stamp, latest));
+        latest
+    }
+
     pub async fn snapshot(&self, id: &str) -> Result<Value, ApiError> {
+        self.catch_up(&self.load(id).await?).await;
         let id = id.to_string();
         let (session, conv) = self
             .store
@@ -1521,6 +1600,13 @@ impl Sessions {
         // After the duplicate check: a message sent again names files that
         // have already moved to the chat.
         let files = self.attachments.staged(&input.files, images.len())?;
+        // Before the message, so that what was said outside orc comes first. An
+        // agent that was running all along has to read it too.
+        if self.catch_up(&session).await
+            && let Some(agent) = self.sender(id)
+        {
+            let _ = agent.send(Command::Relaunch);
+        }
         // A chat whose agent is not running (the daemon restarted, the agent
         // crashed or never started) is started again by the message, resuming
         // its conversation where the agent still has it. Recreate the worktree

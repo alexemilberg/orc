@@ -273,6 +273,14 @@ What the Claude driver does, in the shapes the Node `claude-agent-acp` adapter u
   conversation (with its settings) after it crashes; chat titles and
   `session/load` replay from Claude Code's transcript
   (`<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<folder>/<id>.jsonl`);
+- going on elsewhere: a chat's conversation can be opened in Claude Code itself
+  (`claude --resume`, the Claude desktop app), which appends to the same
+  transcript. Each entry names the client that wrote it (`entrypoint`), so the
+  daemon (`orc-daemon/src/elsewhere.rs`) finds the turns asked for there and
+  records them like its own, in order, once each has ended: when the chat is
+  opened (the app asks again whenever its window gets the focus) and before a
+  message is sent. An agent that was running meanwhile is started again first,
+  as it has not read them. Bots are left out;
 - what orc's patches added to the adapter: a result settles the prompt it
   names, so a cycle Claude Code runs on its own (a finished background task's
   notification) neither ends nor hangs a turn; a turn that goes idle without
