@@ -135,7 +135,12 @@ pub fn read(arguments: &Value, files: Option<&Path>) -> Value {
         Some(dir) if is_inside(path, dir) => open(path, part),
         _ => Err("Only files the user attached to this chat can be read.".to_string()),
     };
-    match read {
+    tool_answer(read)
+}
+
+/// What a tool of ours found, or why it failed, as `item/tool/call` wants it.
+pub fn tool_answer(result: Result<Value, String>) -> Value {
+    match result {
         Ok(item) => json!({ "success": true, "contentItems": [item] }),
         Err(message) => json!({
             "success": false, "contentItems": [{ "type": "inputText", "text": message }],
@@ -143,7 +148,8 @@ pub fn read(arguments: &Value, files: Option<&Path>) -> Value {
     }
 }
 
-fn open(path: &Path, part: u64) -> Result<Value, String> {
+/// A part of a file's text, or a picture, for a tool's answer.
+pub fn open(path: &Path, part: u64) -> Result<Value, String> {
     let failed = |e: std::io::Error| format!("The file could not be read: {e}");
     let meta = path.metadata().map_err(failed)?;
     if !meta.is_file() {

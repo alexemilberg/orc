@@ -13,9 +13,12 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::Profile;
 use crate::app_server::Codex;
+use crate::bot;
 use crate::chat;
-use crate::convert::{Converter, text_content};
+use crate::convert::{Converter, text_content, tool_name};
+use crate::files;
 use crate::rpc::{
     AUTH_REQUIRED, Answer, INVALID_PARAMS, Incoming, METHOD_NOT_FOUND, Peer, RESOURCE_NOT_FOUND,
     RpcError, write_lines,
@@ -31,7 +34,7 @@ const FORCE_CANCEL_GRACE: Duration = Duration::from_secs(30);
 
 /// orc's own tool server; its tools only act on the chat they run in, so
 /// they are allowed without asking.
-const ORC_SERVER: &str = "orc";
+pub(crate) const ORC_SERVER: &str = "orc";
 
 /// The options of an approval, and of a request with questions.
 const ALLOW: &str = "allow";
@@ -122,8 +125,9 @@ struct Session {
     codex: Codex,
     /// orc's own tool server is among the session's.
     has_orc: bool,
-    /// A plain chat (`_meta.orc.profile`): no coding tools (see [`chat`]).
-    plain: bool,
+    profile: Profile,
+    /// A bot's plugin tools that run without asking (`_meta.orc.allowedTools`).
+    allowed_tools: Vec<String>,
     /// The chat's attached files (`_meta.orc.filesDir`).
     files_dir: Option<PathBuf>,
     state: Mutex<State>,
@@ -188,12 +192,12 @@ impl Session {
         }
         // Never seen, but if a Codex brings back a tool the chat must not have,
         // it is stopped there; its helper agents too.
-        if self.plain
+        if self.profile != Profile::Code
             && method == "item/started"
             && let Some(kind @ ("commandExecution" | "fileChange")) =
                 params["item"]["type"].as_str()
         {
-            eprintln!("codex: stopped, as it used a tool plain chats do not have ({kind})");
+            eprintln!("codex: stopped, as it used a tool this chat does not have ({kind})");
             let codex = self.codex.clone();
             tokio::spawn(async move { codex.kill().await });
             return;
@@ -336,13 +340,17 @@ impl Session {
     /// What a prompt asks for: a turn, or one of the commands we offer.
     fn start_for(&self, blocks: &Value) -> Start {
         let text = prompt_text(blocks);
-        let command = text.trim().strip_prefix('/').map(|rest| {
+        let command = text
+            .trim()
+            .strip_prefix('/')
+            .filter(|_| !self.profile.is_bot());
+        let command = command.map(|rest| {
             let (name, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
             (name.to_string(), args.trim().to_string())
         });
         let mut input = prompt_images(blocks);
         match &command {
-            Some((name, args)) if name == "review" && !self.plain => {
+            Some((name, args)) if name == "review" && self.profile == Profile::Code => {
                 return Start::Review(if args.is_empty() {
                     json!({ "type": "uncommittedChanges" })
                 } else {
@@ -450,16 +458,42 @@ impl Session {
 
     async fn answer(&self, method: &str, params: &Value, approval: Approval) -> Answer {
         match method {
-            "item/tool/call" if self.plain && params["tool"] == chat::READ_TOOL => {
+            "item/tool/call"
+                if self.profile == Profile::Chat && params["tool"] == chat::READ_TOOL =>
+            {
                 let (arguments, files) = (params["arguments"].clone(), self.files_dir.clone());
                 tokio::task::spawn_blocking(move || chat::read(&arguments, files.as_deref()))
                     .await
                     .map_err(|e| RpcError::internal(format!("The file could not be read: {e}")))
             }
-            // A plain chat has nothing to approve: a refusal, whatever it is.
-            other if self.plain => Err(RpcError::new(
+            "item/tool/call" if self.profile.is_bot() => {
+                let tool = params["tool"].as_str().unwrap_or("");
+                let files = self.files_dir.as_deref();
+                let answer = bot::call(tool, &params["arguments"], &self.cwd, files).await;
+                answer.ok_or_else(|| {
+                    RpcError::new(METHOD_NOT_FOUND, format!("There is no tool called {tool}"))
+                })
+            }
+            "mcpServer/elicitation/request"
+                if self.profile.is_bot()
+                    && params["_meta"]["codex_approval_kind"] == "mcp_tool_call" =>
+            {
+                let action = match self.ask_for_bot(params, approval).await {
+                    Verdict::Once | Verdict::Always => "accept",
+                    Verdict::Refused => "decline",
+                    Verdict::Cancelled => "cancel",
+                };
+                let content = if action == "accept" {
+                    json!({})
+                } else {
+                    Value::Null
+                };
+                Ok(json!({ "action": action, "content": content, "_meta": null }))
+            }
+            // There is nothing else to approve: a refusal, whatever it is.
+            other if self.profile != Profile::Code => Err(RpcError::new(
                 METHOD_NOT_FOUND,
-                format!("Plain chats do not have this: {other}"),
+                format!("This chat does not have this: {other}"),
             )),
             "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
                 let decisions = params["availableDecisions"].as_array();
@@ -573,9 +607,14 @@ impl Session {
                 let server = params["serverName"].as_str().unwrap_or("");
                 let tool = meta["tool_name"].as_str().unwrap_or("tool");
                 notes.extend(params["message"].as_str().map(str::to_string));
-                let mut call = minimal(&format!("mcp__{server}__{tool}"), "other");
-                call["rawInput"] = meta["tool_params"].clone();
-                call
+                let title = tool_name(server, tool);
+                let input = &meta["tool_params"];
+                let known = self.state().converter.open_tool(&title, input).cloned();
+                known.unwrap_or_else(|| {
+                    let mut call = minimal(&title, "other");
+                    call["rawInput"] = input.clone();
+                    call
+                })
             }
             _ => {
                 let question = params["questions"][0]["question"].as_str();
@@ -612,6 +651,34 @@ impl Session {
         match outcome["optionId"].as_str() {
             Some(ALLOW) => Verdict::Once,
             Some(ALLOW_ALWAYS) if always => Verdict::Always,
+            Some(_) => Verdict::Refused,
+            None => Verdict::Cancelled,
+        }
+    }
+
+    /// A bot's plugin wants to run a tool. One that only reads may; for any
+    /// other the client is asked, who also remembers what the user always
+    /// allows and says in words what it would do.
+    async fn ask_for_bot(&self, params: &Value, approval: Approval) -> Verdict {
+        let server = params["serverName"].as_str().unwrap_or("");
+        // One of the user's own, which are off, can have a plugin's name.
+        let Some(name) = bot::own_server(server) else {
+            return Verdict::Refused;
+        };
+        let tool = params["_meta"]["tool_name"].as_str().unwrap_or("");
+        let tool = tool_name(server, tool);
+        if name == ORC_SERVER || self.allowed_tools.contains(&tool) {
+            return Verdict::Once;
+        }
+        let options = vec![
+            json!({ "kind": "allow_once", "name": "Allow", "optionId": ALLOW }),
+            json!({ "kind": "allow_always", "name": "Always allow", "optionId": ALLOW_ALWAYS }),
+            json!({ "kind": "reject_once", "name": "Deny", "optionId": REJECT }),
+        ];
+        let meta = json!({ "orc": { "tool": tool } });
+        let outcome = self.request_permission(approval.call, options, meta).await;
+        match outcome["optionId"].as_str() {
+            Some(ALLOW | ALLOW_ALWAYS) => Verdict::Once,
             Some(_) => Verdict::Refused,
             None => Verdict::Cancelled,
         }
@@ -747,9 +814,9 @@ impl Session {
             json!({ "name": "review", "description": "Review uncommitted changes, or what you describe",
                 "input": { "hint": "what to review" } }),
         ];
-        if self.plain {
-            // Reviews and skills are for projects.
-            commands.truncate(1);
+        if self.profile != Profile::Code {
+            // Reviews and skills are for projects, and a bot is only talked to.
+            commands.truncate(usize::from(self.profile == Profile::Chat));
             self.update(
                 json!({ "sessionUpdate": "available_commands_update", "availableCommands": commands }),
             );
@@ -874,19 +941,7 @@ fn prompt_images(blocks: &Value) -> Vec<Value> {
 fn mcp_config(params: &Value) -> (Map<String, Value>, bool) {
     let mut config = Map::new();
     let mut has_orc = false;
-    for server in params["mcpServers"].as_array().into_iter().flatten() {
-        let (Some(name), Some(command)) = (server["name"].as_str(), server["command"].as_str())
-        else {
-            continue;
-        };
-        let env: Map<String, Value> = server["env"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| Some((e["name"].as_str()?.to_string(), e["value"].clone())))
-            .collect();
-        let args = server["args"].as_array().cloned().unwrap_or_default();
-        let mut entry = json!({ "command": command, "args": args, "env": env });
+    for (name, mut entry) in servers(params) {
         if name == ORC_SERVER {
             has_orc = true;
             entry["default_tools_approval_mode"] = json!("approve");
@@ -894,6 +949,23 @@ fn mcp_config(params: &Value) -> (Map<String, Value>, bool) {
         config.insert(format!("mcp_servers.{name}"), entry);
     }
     (config, has_orc)
+}
+
+/// The session's tool servers by name, each as Codex configures one.
+pub(crate) fn servers(params: &Value) -> impl Iterator<Item = (&str, Value)> {
+    let servers = params["mcpServers"].as_array().into_iter().flatten();
+    servers.filter_map(|server| {
+        let (name, command) = (server["name"].as_str()?, server["command"].as_str()?);
+        let env: Map<String, Value> = server["env"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| Some((e["name"].as_str()?.to_string(), e["value"].clone())))
+            .collect();
+        let args = server["args"].as_array().cloned().unwrap_or_default();
+        let entry = json!({ "command": command, "args": args, "env": env });
+        Some((name, entry))
+    })
 }
 
 // ── The agent ───────────────────────────────────────────────────────────────
@@ -927,9 +999,11 @@ impl Agent {
             ));
         }
         let meta = &params["_meta"]["orc"];
-        let plain = match meta["profile"].as_str() {
-            None => false,
-            Some("chat") => true,
+        let profile = match meta["profile"].as_str() {
+            None => Profile::Code,
+            Some("chat") => Profile::Chat,
+            Some("bot") => Profile::Bot,
+            Some("botTask") => Profile::BotTask,
             // Never as a coding agent instead.
             Some(other) => {
                 return Err(RpcError::new(
@@ -939,7 +1013,8 @@ impl Agent {
             }
         };
         let (codex, incoming) = Codex::start(&self.config.executable(), &cwd).await?;
-        let (settings, id, has_orc) = match open_thread(&codex, &cwd, params, resume, plain).await {
+        let opened = open_thread(&codex, &cwd, params, resume, profile).await;
+        let (settings, id, has_orc) = match opened {
             Ok(opened) => opened,
             Err(err) => {
                 codex.close().await;
@@ -965,7 +1040,13 @@ impl Agent {
             client: self.client.clone(),
             codex,
             has_orc,
-            plain,
+            profile,
+            allowed_tools: meta["allowedTools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t.as_str().map(str::to_string))
+                .collect(),
             files_dir: meta["filesDir"]
                 .as_str()
                 .map(PathBuf::from)
@@ -1057,7 +1138,7 @@ async fn open_thread(
     cwd: &Path,
     params: &Value,
     resume: Option<&str>,
-    plain: bool,
+    profile: Profile,
 ) -> Result<(Settings, String, bool), RpcError> {
     let account = codex.request("account/read", json!({})).await?;
     if account["account"].is_null() && account["requiresOpenaiAuth"] == true {
@@ -1089,8 +1170,18 @@ async fn open_thread(
         "approvalsReviewer": "user",
         "config": config,
     });
-    if plain {
+    if profile.is_bot() {
         // Without it the user's tool servers would stay on.
+        let task = profile == Profile::BotTask;
+        for (field, value) in bot::thread(params, &user?["config"], task) {
+            thread[field] = value;
+        }
+        if resume.is_none() {
+            thread["environments"] = json!([]);
+            thread["dynamicTools"] = files::tools();
+        }
+    } else if profile == Profile::Chat {
+        // As above.
         thread["config"] = chat::config(&user?["config"]).into();
         thread["sandbox"] = json!("read-only");
         thread["approvalPolicy"] = json!("never");
@@ -1119,8 +1210,12 @@ async fn open_thread(
     let id = opened["thread"]["id"]
         .as_str()
         .ok_or_else(|| RpcError::internal("Codex did not name the conversation"))?;
-    let settings = Settings::from_thread(&opened, models, plain);
-    Ok((settings, id.to_string(), has_orc && !plain))
+    let settings = Settings::from_thread(&opened, models, profile);
+    Ok((
+        settings,
+        id.to_string(),
+        has_orc && profile == Profile::Code,
+    ))
 }
 
 /// Serves ACP over `reader` (the client's requests) and `writer` until the

@@ -1,13 +1,16 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Pressable } from "@/components/ui/pressable";
 import { Select } from "@/components/ui/select";
-import type { DaemonInfo } from "../../shared/bridge";
+import type { DaemonInfo, TurnSettings } from "../../shared/bridge";
+import { useModelsState } from "../hooks";
 import { api } from "../lib/api";
 import { BOT_SUGGESTIONS, MAX_BOT_INSTRUCTIONS, MAX_BOT_NAME, MAX_BOT_ROLE, selectBot, type BotLook } from "../lib/bots";
+import { startSettings } from "../lib/composer-settings";
 import { BotAvatar } from "./BotAvatar";
 import { botTextareaClass, LookPicker } from "./BotFields";
+import { AgentModelPicker, EffortPicker } from "./ComposerSettings";
 import { Page } from "./PageLayout";
 import { storedDaemon, storeDaemon } from "./PlainChatHome";
 
@@ -22,12 +25,18 @@ export function NewBotPage({ daemons }: { daemons: DaemonInfo[] }) {
 	const [look, setLook] = useState<BotLook>({ color: "blue", shape: "circle" });
 	const [name, setName] = useState("");
 	const [role, setRole] = useState("");
+	const [harness, setHarness] = useState("claude-code");
+	const [settings, setSettings] = useState<TurnSettings>({});
+	const { catalog } = useModelsState({ daemonId: daemonId ?? "", agent: harness }, daemonId ?? "", daemonId !== null);
+	// Another computer or agent has its own models: start from its default.
+	useEffect(() => setSettings({}), [daemonId, harness]);
+	const changeSettings = (change: TurnSettings) => setSettings((s) => ({ ...s, ...change }));
 	const nameId = useId();
 	const create = async () => {
 		if (!name.trim() || !daemonId || creating) return;
 		setCreating(true);
 		setError(null);
-		const res = await api.createBot(daemonId, { name, role, instructions, ...look });
+		const res = await api.createBot(daemonId, { name, role, instructions, ...look, harness, ...startSettings(settings) });
 		setCreating(false);
 		if (res.ok) selectBot(res.data.bot.id);
 		else setError(res.error.message);
@@ -69,6 +78,16 @@ export function NewBotPage({ daemons }: { daemons: DaemonInfo[] }) {
 							placeholder="How it should work. You can change this later."
 							className={botTextareaClass}
 						/>
+					</div>
+					<div role="group" aria-labelledby={`${nameId}-agent`} className="flex w-full flex-col gap-1.5">
+						<span id={`${nameId}-agent`} className="text-label text-muted-foreground">
+							Agent
+						</span>
+						<div className="flex min-w-0 items-center gap-1">
+							<AgentModelPicker plain harness={harness} onHarnessChange={setHarness} catalog={catalog} settings={settings} onChange={changeSettings} disabled={!daemonId || creating} />
+							<EffortPicker catalog={catalog} settings={settings} onChange={changeSettings} disabled={!daemonId || creating} />
+						</div>
+						<p className="m-0 text-caption text-passive">The agent stays with the bot. You can change the model later.</p>
 					</div>
 					{daemons.length > 1 ? (
 						<Select

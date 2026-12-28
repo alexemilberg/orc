@@ -52,6 +52,16 @@ describe("api across daemons", () => {
 		expect(created.ok && created.data.session.id).toBe("box:orc-2");
 	});
 
+	it("does not ask an older daemon for a bot on another agent", async () => {
+		const fields = { name: "Ada", role: "", instructions: "", color: "blue", shape: "circle" };
+		for (const [harness, features, made] of [["claude-code", undefined, true], ["codex", undefined, false], ["codex", ["botHarness"], true]] as const) {
+			const calls = installBridge((_, req) => ({ status: 200, ok: true, body: req.path === "/api/v1/daemon" ? { features } : { bot: { id: "bot-1", session: session("bot-1", "") } } }));
+			const res = await api.createBot("srv", { ...fields, harness, model: "m" });
+			expect(res.ok).toBe(made);
+			expect(calls.filter(([, req]) => req.method === "POST").map(([, req]) => req.body)).toEqual(made ? [{ ...fields, harness, model: "m" }] : []);
+		}
+	});
+
 	it("does not start a chat whose images an older daemon would drop", async () => {
 		const attached = { attachments: [{ mimeType: "image/png", data: "AAAA" }] };
 		for (const [features, starts] of [[undefined, false], [["firstMessageAttachments"], true]] as const) {

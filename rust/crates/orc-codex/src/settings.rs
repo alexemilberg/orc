@@ -3,6 +3,9 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::Profile;
+use crate::bot;
+
 pub const MODE_CONFIG_ID: &str = "mode";
 pub const MODEL_CONFIG_ID: &str = "model";
 pub const EFFORT_CONFIG_ID: &str = "reasoning_effort";
@@ -105,8 +108,8 @@ pub struct Settings {
     /// `None`: Codex's own choice.
     pub effort: Option<String>,
     models: Vec<Model>,
-    /// A plain chat: no tools to have modes for (see [`crate::chat`]).
-    plain: bool,
+    /// Anything but a coding chat has no tools to have modes for.
+    profile: Profile,
     /// The sandbox for working in the project, with the extra folders and
     /// network access the user's own configuration gives it.
     workspace: Value,
@@ -115,7 +118,7 @@ pub struct Settings {
 impl Settings {
     /// From a `thread/start` or `thread/resume` answer, asked for with the
     /// `workspace-write` sandbox.
-    pub fn from_thread(opened: &Value, mut models: Vec<Model>, plain: bool) -> Self {
+    pub fn from_thread(opened: &Value, mut models: Vec<Model>, profile: Profile) -> Self {
         let model = opened["model"].as_str().unwrap_or("").to_string();
         if !model.is_empty() && !models.iter().any(|m| m.id == model) {
             models.push(Model::unlisted(&model));
@@ -132,13 +135,17 @@ impl Settings {
             model,
             effort: opened["reasoningEffort"].as_str().map(str::to_string),
             models,
-            plain,
+            profile,
             workspace,
         }
     }
 
     fn modes(&self) -> &'static [(&'static str, &'static str, &'static str)] {
-        if self.plain { &MODES[..1] } else { MODES }
+        if self.profile == Profile::Code {
+            MODES
+        } else {
+            &MODES[..1]
+        }
     }
 
     fn current_model(&self) -> Option<&Model> {
@@ -183,12 +190,20 @@ impl Settings {
     pub fn turn_params(&self) -> Map<String, Value> {
         let read_only = || json!({ "type": "readOnly", "networkAccess": false });
         let (sandbox, approvals, reviewer) = match self.mode.as_str() {
-            ACCEPT_EDITS => (self.workspace.clone(), "on-request", "user"),
-            AUTO => (self.workspace.clone(), "on-request", "auto_review"),
-            BYPASS => (json!({ "type": "dangerFullAccess" }), "never", "user"),
+            ACCEPT_EDITS => (self.workspace.clone(), json!("on-request"), "user"),
+            AUTO => (self.workspace.clone(), json!("on-request"), "auto_review"),
+            BYPASS => (
+                json!({ "type": "dangerFullAccess" }),
+                json!("never"),
+                "user",
+            ),
+            _ => (read_only(), json!("on-request"), "user"),
+        };
+        let approvals = match self.profile {
+            Profile::Code => approvals,
             // Nothing may ask for more than a chat has.
-            _ if self.plain => (read_only(), "never", "user"),
-            _ => (read_only(), "on-request", "user"),
+            Profile::Chat => json!("never"),
+            Profile::Bot | Profile::BotTask => bot::approval_policy(),
         };
         let collaboration = if self.mode == PLAN { PLAN } else { DEFAULT };
         let params = json!({
@@ -209,7 +224,7 @@ impl Settings {
         let Value::Object(mut params) = params else {
             unreachable!("an object");
         };
-        if self.plain {
+        if self.profile != Profile::Code {
             // Without an environment there is no shell and there are no files.
             params.insert("environments".into(), json!([]));
         }
@@ -291,13 +306,13 @@ mod tests {
             "model": "big", "reasoningEffort": "high",
             "sandbox": { "type": "workspaceWrite", "writableRoots": ["/extra"], "networkAccess": true },
         });
-        Settings::from_thread(&opened, models, false)
+        Settings::from_thread(&opened, models, Profile::Code)
     }
 
     #[test]
     fn a_plain_chat_has_no_modes_and_no_environment() {
         let opened = json!({ "model": "big", "sandbox": { "type": "readOnly" } });
-        let mut s = Settings::from_thread(&opened, vec![], true);
+        let mut s = Settings::from_thread(&opened, vec![], Profile::Chat);
         for mode in [ACCEPT_EDITS, AUTO, PLAN, BYPASS] {
             assert!(s.set(MODE_CONFIG_ID, mode).is_err());
         }
@@ -371,7 +386,7 @@ mod tests {
             ] }))
         };
         let opened = json!({ "model": "a", "reasoningEffort": "low" });
-        let mut s = Settings::from_thread(&opened, models(), false);
+        let mut s = Settings::from_thread(&opened, models(), Profile::Code);
         s.set(MODEL_CONFIG_ID, "b").unwrap();
         assert_eq!(s.effort.as_deref(), Some("medium"), "nothing was picked");
         s.set(EFFORT_CONFIG_ID, "high").unwrap();
@@ -402,7 +417,7 @@ mod tests {
 
     #[test]
     fn an_unlisted_model_is_still_offered() {
-        let s = Settings::from_thread(&json!({ "model": "mine" }), vec![], false);
+        let s = Settings::from_thread(&json!({ "model": "mine" }), vec![], Profile::Code);
         let options = s.config_options();
         assert_eq!(options[1]["options"][0]["value"], "mine");
         assert_eq!(options.as_array().unwrap().len(), 2, "no efforts known");

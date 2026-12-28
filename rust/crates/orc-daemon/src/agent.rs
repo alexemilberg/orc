@@ -293,9 +293,9 @@ pub fn supports_effort(harness: Harness) -> bool {
     matches!(harness, Harness::ClaudeCode | Harness::Codex)
 }
 
-/// Whether bots can: so far only on our Claude Code driver.
+/// Whether bots can, for the same reason.
 pub fn supports_bot(harness: Harness) -> bool {
-    harness == Harness::ClaudeCode
+    matches!(harness, Harness::ClaudeCode | Harness::Codex)
 }
 
 /// What a plain chat's agent is told on `session/new`, `session/load` and

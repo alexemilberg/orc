@@ -68,7 +68,7 @@ are listed in this file.
 | Endpoint | Auth | Notes |
 | --- | --- | --- |
 | `GET /healthz`, `GET /readyz` | none | `{status, service, pid, version}`, as the Go probes |
-| `GET /api/v1/daemon` | token | Rust-only: version, pid, start time, home and data folders, and `features`: what an older daemon would ignore silently (`firstMessageAttachments`: `POST /sessions` takes images and files; `bots`: it has [Bots](#bots)) |
+| `GET /api/v1/daemon` | token | Rust-only: version, pid, start time, home and data folders, and `features`: what an older daemon would ignore silently (`firstMessageAttachments`: `POST /sessions` takes images and files; `bots`: it has [Bots](#bots); `botHarness`: a bot can be made on another agent than Claude Code) |
 | `GET /api/v1/projects` | token | `{projects: ProjectSummary[]}`, active projects ordered by id |
 | `POST /api/v1/projects` | token | `AddProjectInput` (`path`, `name`, `projectId`, `clonePreparationId`) → 201 `{project}` |
 | `POST /api/v1/projects/clone` | token | `CloneProjectInput` (`remoteUrl`, `destinationParent`, `name`, `projectId`) → 201 `{project}`: clones on the daemon's machine, then registers. See [Cloning a project](#cloning-a-project) |
@@ -264,7 +264,7 @@ and your tool servers that bring more tools are off, the sandbox is read-only,
 and every approval is refused. A Codex that runs a command anyway is stopped.
 Left are web search and `read_attachment`, the driver's own tool, which opens
 text and images from the chat's attachments folder and nothing else (no PDFs
-yet). Bots do not run on Codex.
+yet). Bots run on Codex too: see [Bots](#bots).
 
 **Launching OpenCode.** A chat created with `"harness": "opencode"` runs
 your own `opencode acp` (`ORC_OPENCODE_EXECUTABLE`, else `opencode` on
@@ -582,10 +582,21 @@ end of the bot's instructions, for it and its tasks. The bot keeps them with
 details. Its agent reads its instructions only when it starts, so a change by
 the user starts it again, between turns. A full memory answers `MEMORY_FULL`.
 
-Bots run Claude Code only, with web search, web fetch and its file tools
-(`Read`, `Write`, `Edit`, `Glob`, `Grep`) and no terminal. A `PreToolUse` hook
-(`orc-claude/src/fence.rs`) keeps the file tools in the bot's folder; files the
-user attached can be read. Whatever else of Claude Code's own asks is refused, never put to the user.
+A bot runs on Claude Code or Codex: `harness` (and `model`, `effort`) in
+`POST /bots`, Claude Code if left out, `HARNESS_NOT_SUPPORTED` for the others. Its
+tasks and routines run on the same. It stays with the bot, since the conversation is
+that agent's. Either way a bot has the web and files of its own, and no terminal:
+
+- **Claude Code** has web search, web fetch and its file tools (`Read`, `Write`,
+  `Edit`, `Glob`, `Grep`). A `PreToolUse` hook (`orc-claude/src/fence.rs`) keeps
+  those in the bot's folder; files the user attached can be read. Whatever else of
+  Claude Code's own asks is refused, never put to the user.
+- **Codex** is locked down as for a plain chat (`orc-codex/src/bot.rs`), and its
+  file tools are ours (`orc-codex/src/files.rs`): `read_file`, `write_file`,
+  `edit_file`, `list_files` and `search_files`, kept in the folder by the same
+  fence. Codex keeps them with the conversation, so a bot has those it was made
+  with. The tool servers of the user's own configuration are off, and the bot's are
+  called `orc_bot_<name>` there, as Codex would mix two of one name.
 
 **Plugins** (`orc-daemon/src/plugins`) are sets of tools the user gives one bot. Each
 is an MCP server of its agents', named by the plugin's id and answered by the
@@ -593,7 +604,9 @@ daemon. A tool that only reads runs at once (`_meta.orc.allowedTools` tells the
 driver which do); any other **asks first**, whatever the user's Claude Code settings
 allow. So does opening a web page once a bot has or had a plugin (`_meta.orc.guardPages`),
 since what it read could be in the address: only pages the user wrote the address of, or that a web search found, open
-unasked, and "always" is for that one site (`orc-claude/src/web.rs`). The request says in words what it would do, with the whole text it would
+unasked, and "always" is for that one site (`orc-claude/src/web.rs`). Codex opens pages on
+OpenAI's side and cannot ask, so such a bot on Codex gets its `cached` web search instead, a
+saved copy of the web, where a page that is not in it does not open. The request says in words what it would do, with the whole text it would
 send (`detail.preview`). What is always allowed of a plugin is forgotten when it is moved
 to another account or server.
 

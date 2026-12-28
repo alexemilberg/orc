@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::chat::READ_TOOL;
+use crate::{bot, files};
 
 pub struct Converter {
     cwd: PathBuf,
@@ -89,6 +90,13 @@ impl Converter {
     /// The tool call of the item an approval is about, if it was reported.
     pub fn open_call(&self, item: &str) -> Option<&Value> {
         self.open.get(item)
+    }
+
+    /// The call under way of the tool called `title` with this input. A tool
+    /// server's approval request does not name its item.
+    pub fn open_tool(&self, title: &str, input: &Value) -> Option<&Value> {
+        let mut open = self.open.values();
+        open.find(|call| call["title"] == title && call["rawInput"] == *input)
     }
 
     /// The updates for one of this thread's notifications.
@@ -238,10 +246,7 @@ impl Converter {
                 }
                 let blocks = item["result"]["content"].as_array();
                 content.extend(blocks.into_iter().flatten().filter_map(tool_output));
-                (
-                    format!("mcp__{}__{}", text("server"), text("tool")),
-                    "other",
-                )
+                (tool_name(text("server"), text("tool")), "other")
             }
             // Its text is the user's own file: only that it was read is shown.
             "dynamicToolCall" if text("tool") == READ_TOOL => {
@@ -250,6 +255,31 @@ impl Converter {
                 let name = Path::new(path).file_name();
                 let name = name.map_or("a file".into(), |n| n.to_string_lossy());
                 (format!("Read {name}"), "read")
+            }
+            "dynamicToolCall" if files::is_file_tool(text("tool")) => {
+                let of = |key: &str| item["arguments"][key].as_str().unwrap_or("");
+                let path = self.absolute(of("path"));
+                let name = self.display(&path);
+                match text("tool") {
+                    files::READ => {
+                        locations.push(json!({ "path": path }));
+                        (format!("Read {name}"), "read")
+                    }
+                    files::WRITE | files::EDIT => {
+                        let (verb, old, new) = if text("tool") == files::EDIT {
+                            ("Edit", json!(of("old_text")), of("new_text"))
+                        } else {
+                            ("Write", Value::Null, of("content"))
+                        };
+                        content.push(
+                            json!({ "type": "diff", "path": path, "oldText": old, "newText": new }),
+                        );
+                        locations.push(json!({ "path": path }));
+                        (format!("{verb} {name}"), "edit")
+                    }
+                    files::SEARCH => (format!("Search files for “{}”", of("text")), "search"),
+                    _ => ("List files".to_string(), "search"),
+                }
             }
             "dynamicToolCall" => {
                 input = item["arguments"].clone();
@@ -331,6 +361,12 @@ impl Converter {
             .collect();
         (format!("{verb} {}", paths.join(", ")), kind)
     }
+}
+
+/// A tool server's tool as the client knows it, as in Claude Code.
+pub fn tool_name(server: &str, tool: &str) -> String {
+    let server = bot::own_server(server).unwrap_or(server);
+    format!("mcp__{server}__{tool}")
 }
 
 fn id(item: &Value) -> &str {

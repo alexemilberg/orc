@@ -7,6 +7,9 @@
 //! - `locked`: says what a plain chat's thread and turn were denied, and the
 //!   note beside the prompt; `read <path>`: calls the thread's own tool;
 //!   `escape`: runs a command all the same;
+//! - `bot`: says how a bot's thread was opened; `call <tool> <arguments>`:
+//!   calls one of the thread's own tools; `plugin <server> <tool> <arguments>`:
+//!   a tool of that server, reported as Codex does before it asks;
 //! - `settings`: says which sandbox, approvals, model and so on it runs with;
 //! - `wait`: runs until interrupted; `fail`: fails; `crash`: exits;
 //! - in plan mode anything else proposes a plan;
@@ -243,7 +246,7 @@ impl Fake {
         let settings = format!(
             "{} {} {} {} {}",
             params["sandboxPolicy"]["type"].as_str().unwrap(),
-            params["approvalPolicy"].as_str().unwrap(),
+            params["approvalPolicy"].as_str().unwrap_or("granular"),
             params["approvalsReviewer"].as_str().unwrap(),
             params["model"].as_str().unwrap(),
             params["effort"].as_str().unwrap(),
@@ -368,6 +371,24 @@ impl Fake {
                     !params["additionalContext"]["orc_note"]["value"].is_null(),
                 ));
             }
+            "bot" => {
+                let config = &self.opened["config"];
+                let prompt = self.opened["baseInstructions"].as_str().unwrap_or("");
+                let tools = self.opened["dynamicTools"].as_array();
+                let policy = &params["approvalPolicy"];
+                self.say(&format!(
+                    "web {} env {} sandbox {} shell {} tools {} servers {} asks {} {} who {}",
+                    config["web_search"].as_str().unwrap_or(""),
+                    params["environments"],
+                    settings.split(' ').next().unwrap(),
+                    config["features.shell_tool"],
+                    tools.map_or(0, Vec::len),
+                    self.servers.join(","),
+                    policy["granular"]["mcp_elicitations"],
+                    policy["granular"]["sandbox_approval"],
+                    prompt.lines().last().unwrap_or(""),
+                ));
+            }
             "escape" => {
                 self.item(
                     "started",
@@ -404,6 +425,49 @@ impl Fake {
                     );
                     let text = answer["contentItems"][0]["text"].as_str().unwrap_or("");
                     self.say(&format!("read: {text}"));
+                } else if let Some(call) = other.strip_prefix("call ") {
+                    let (tool, arguments) = call.split_once(' ').unwrap();
+                    let arguments: Value = serde_json::from_str(arguments).unwrap();
+                    let item = |answer: &Value| {
+                        json!({
+                            "type": "dynamicToolCall", "id": "call", "tool": tool, "arguments": arguments,
+                            "success": answer["success"], "contentItems": answer["contentItems"],
+                        })
+                    };
+                    self.item("started", item(&Value::Null));
+                    let call = json!({ "callId": "call", "tool": tool, "arguments": arguments });
+                    let Some(answer) = self.ask("item/tool/call", call) else {
+                        return "interrupted";
+                    };
+                    self.item("completed", item(&answer));
+                    let text = answer["contentItems"][0]["text"].as_str().unwrap_or("none");
+                    self.say(&format!("{}: {text}", answer["success"]));
+                } else if let Some(call) = other.strip_prefix("plugin ") {
+                    let mut words = call.splitn(3, ' ');
+                    let (server, tool) = (words.next().unwrap(), words.next().unwrap());
+                    let arguments: Value = serde_json::from_str(words.next().unwrap()).unwrap();
+                    let item = |status: &str| {
+                        json!({
+                            "type": "mcpToolCall", "id": "plugin", "server": server, "tool": tool,
+                            "status": status, "arguments": arguments,
+                        })
+                    };
+                    self.item("started", item("inProgress"));
+                    let ask = json!({
+                        "serverName": server, "mode": "form", "message": "Allow it?",
+                        "_meta": {
+                            "codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": arguments,
+                        },
+                    });
+                    let Some(answer) = self.ask("mcpServer/elicitation/request", ask) else {
+                        return "interrupted";
+                    };
+                    let accepted = answer["action"] == "accept";
+                    self.item(
+                        "completed",
+                        item(if accepted { "completed" } else { "failed" }),
+                    );
+                    self.say(&format!("{}: {}", answer["action"], answer["_meta"]));
                 } else if let Some(server) = other.strip_prefix("mcp ") {
                     let Some(answer) = self.ask(
                         "mcpServer/elicitation/request",

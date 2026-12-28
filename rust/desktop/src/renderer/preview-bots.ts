@@ -23,9 +23,10 @@ export function createPreviewBots(emit: Emit, chats: ReturnType<typeof createPre
 	const memories = new Map<string, BotMemory[]>();
 	let n = 0;
 
-	const add = (fields: Partial<Bot>, createdAt = ago(0)): Kept => {
+	const add = (fields: Partial<Bot> & { harness?: string }, createdAt = ago(0)): Kept => {
 		const id = `bot-${++n}`;
 		const bot: Kept = { id, name: "", role: "", instructions: "", color: "blue", shape: "circle", pinned: false, createdAt, read: 0, ...fields, chat: chats.add(id, fields.name ?? "", "bot") };
+		if (fields.harness) bot.chat.view.harness = fields.harness;
 		bots.set(id, bot);
 		return bot;
 	};
@@ -97,7 +98,7 @@ export function createPreviewBots(emit: Emit, chats: ReturnType<typeof createPre
 			if (root !== "bots") return null;
 			if (!id) {
 				if (req.method === "GET") return reply(200, { bots: [...bots.values()].map(answer) });
-				const bot = add(req.body as Partial<Bot>);
+				const bot = add(req.body as Partial<Bot> & { harness?: string });
 				emit("bot_created", bot.id);
 				return reply(201, { bot: answer(bot) });
 			}

@@ -5706,6 +5706,112 @@ async fn a_bot_gets_a_plugin() {
     d.stop().await;
 }
 
+/// A bot on Codex, and its tasks with it; a plugin changes how it searches.
+#[tokio::test]
+async fn a_bot_runs_on_codex() {
+    let home = tempfile::tempdir().unwrap();
+    let codex = tempfile::tempdir().unwrap();
+    let agents = native_codex(codex.path());
+    let d = Daemon::start_in(home.path().join("orcd"), agents.clone()).await;
+    let refused = json!({ "name": "Ada", "harness": "cursor" });
+    let (status, body) = d.json(reqwest::Method::POST, "/bots", Some(refused)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "HARNESS_NOT_SUPPORTED");
+
+    let made = new_bot(&d, json!({ "name": "Ada", "harness": "codex" })).await;
+    assert_eq!(made["session"]["harness"], "codex");
+    let id = made["id"].as_str().unwrap().to_string();
+    let said = |turns: usize| {
+        let (d, id) = (&d, &id);
+        async move {
+            let conv = wait_for(d, id, "an answer", |c| all_done(c, turns)).await;
+            texts(&conv, "assistant").last().unwrap().clone()
+        }
+    };
+    send(&d, &id, "bot").await;
+    let first = said(1).await;
+    assert!(first.starts_with("web live env []"), "{first}");
+    assert!(first.ends_with("who Your name is Ada."), "{first}");
+
+    // A task runs on the same agent.
+    let routine = json!({ "kind": "bot", "sessionId": id, "name": "News", "prompt": "the news",
+        "cron": "0 9 * * *", "timezone": "Europe/Stockholm" });
+    let (status, body) = create_schedule(&d, routine).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let path = format!(
+        "/schedules/{}/run",
+        body["schedule"]["id"].as_str().unwrap()
+    );
+    let (status, body) = d.json(reqwest::Method::POST, path, None).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = body["run"]["sessionId"].as_str().unwrap().to_string();
+    let conv = wait_for(&d, &id, "the result", |c| {
+        results(c).len() == 1 && all_done(c, 2)
+    })
+    .await;
+    assert!(results(&conv)[0].contains("Echo: the news"));
+    let (_, view) = d
+        .json(reqwest::Method::GET, format!("/sessions/{task}"), None)
+        .await;
+    assert_eq!(view["session"]["harness"], "codex");
+
+    // With a plugin it searches the saved web, from the next turn on and for good.
+    let (status, body) = d
+        .json(
+            reqwest::Method::PUT,
+            format!("/bots/{id}/plugins/github"),
+            Some(json!({ "settings": { "repos": "acme/app" } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    send(&d, &id, "bot").await;
+    let given = said(3).await;
+    assert!(given.starts_with("web cached"), "{given}");
+    assert!(given.contains("orc_bot_github"), "{given}");
+
+    // What changes something asks in words; "always" is kept by the daemon.
+    let comment = r#"{"repo":"acme/app","number":"1","body":"Hello"}"#;
+    let comment = format!("plugin orc_bot_github comment {comment}");
+    send(&d, &id, &comment).await;
+    let pending = |c: &Value| {
+        let asks = activities(c, "approval");
+        asks.into_iter().find(|a| a["status"] == "pending").cloned()
+    };
+    let conv = wait_for(&d, &id, "the question", |c| pending(c).is_some()).await;
+    let ask = pending(&conv).unwrap();
+    assert!(!ask["summary"].as_str().unwrap().contains("mcp__"), "{ask}");
+    assert_eq!(ask["detail"]["preview"], "Hello");
+    let request = ask["requestId"].as_str().unwrap();
+    let (status, body) = d
+        .json(
+            reqwest::Method::POST,
+            format!("/sessions/{id}/conversation/approvals/{request}/resolve"),
+            Some(json!({ "decisionId": "allow_always" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(said(4).await, "\"accept\": null");
+    send(&d, &id, &comment).await;
+    assert_eq!(said(5).await, "\"accept\": null", "not asked again");
+
+    let (status, _) = d
+        .json(
+            reqwest::Method::DELETE,
+            format!("/bots/{id}/plugins/github"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    d.stop().await;
+    let d = Daemon::start_in(home.path().join("orcd"), agents).await;
+    send(&d, &id, "bot").await;
+    let conv = wait_for(&d, &id, "an answer", |c| all_done(c, 6)).await;
+    let after = texts(&conv, "assistant").last().unwrap().clone();
+    assert!(after.starts_with("web cached"), "{after}");
+    assert!(!after.contains("github"), "{after}");
+    d.stop().await;
+}
+
 /// "Always" was said of one server, so it does not count for the next.
 #[tokio::test]
 async fn a_plugin_that_moves_asks_again() {
