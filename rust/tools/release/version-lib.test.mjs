@@ -1,4 +1,5 @@
 // node --test rust/tools/release/version-lib.test.mjs (also covers feed.mjs)
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -121,4 +122,13 @@ test("the update feed names the installer and its checksum", async () => {
 		"version: 0.2.0\nfiles:\n  - url: orc-0.2.0-windows-x64-setup.exe\n    sha512: abc+/=\n    size: 42\npath: orc-0.2.0-windows-x64-setup.exe\nsha512: abc+/=\nreleaseDate: '2026-12-08T00:00:00.000Z'\n",
 	);
 	assert.throws(() => buildFeed({ version: "0.2.0", file: "a b.exe", sha512: "x", size: 1, releaseDate: "d" }), /unexpected installer name/);
+});
+
+test("the release pull request raises every workspace crate", () => {
+	const read = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+	const files = JSON.parse(read("release-please-config.json")).packages.rust["extra-files"];
+	const { jsonpath } = files.find((f) => f.path === "Cargo.lock");
+	const raised = [...jsonpath.matchAll(/@\.name\.value == '([^']+)'/g)].map((m) => m[1]);
+	// A new crate has to be added to release-please-config.json, or the release's Cargo.lock is stale.
+	assert.deepEqual(raised.sort(), Object.keys(readLockVersions(read("rust/Cargo.lock"))).sort());
 });
