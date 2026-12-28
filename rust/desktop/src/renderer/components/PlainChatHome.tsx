@@ -6,8 +6,9 @@ import { cn } from "@/lib/utils";
 import type { TurnSettings } from "../../shared/bridge";
 import { useModelsState, type Daemons } from "../hooks";
 import { api } from "../lib/api";
+import { plainChatName, startSettings } from "../lib/composer-settings";
 import { useAttachments } from "./Attachments";
-import { AgentModelPicker } from "./ComposerSettings";
+import { AgentModelPicker, EffortPicker } from "./ComposerSettings";
 import { Page } from "./PageLayout";
 
 const DAEMON_KEY = "orc.chat.daemon";
@@ -40,16 +41,17 @@ export function PlainChatHome({ daemons, onStarted }: { daemons: Daemons; onStar
 	// The computer picked last, while it is up; else the first one that is.
 	const daemonId = ready.find((d) => d.id === picked)?.id ?? ready[0]?.id ?? null;
 	const [prompt, setPrompt] = useState("");
+	const [harness, setHarness] = useState("claude-code");
 	const [settings, setSettings] = useState<TurnSettings>({});
 	const [starting, setStarting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const attachments = useAttachments({ disabled: !daemonId, sending: starting, onAdd: () => setError(null) });
 	const shownError = error ?? attachments.error;
-	const { catalog } = useModelsState({ daemonId: daemonId ?? "", agent: "claude-code" }, daemonId ?? "", daemonId !== null);
+	const { catalog } = useModelsState({ daemonId: daemonId ?? "", agent: harness }, daemonId ?? "", daemonId !== null);
 	const area = useRef<HTMLTextAreaElement>(null);
 	useEffect(() => area.current?.focus(), []);
-	// Another computer has its own models: start from its default.
-	useEffect(() => setSettings({}), [daemonId]);
+	// Another computer or agent has its own models: start from its default.
+	useEffect(() => setSettings({}), [daemonId, harness]);
 
 	const start = async () => {
 		const text = prompt.trim();
@@ -62,7 +64,7 @@ export function PlainChatHome({ daemons, onStarted }: { daemons: Daemons; onStar
 			setError(uploaded.message);
 			return;
 		}
-		const res = await api.createPlainChat(daemonId, text, settings.model ? { model: settings.model } : {}, uploaded.attached);
+		const res = await api.createPlainChat(daemonId, text, harness, startSettings(settings), uploaded.attached);
 		setStarting(false);
 		if (res.ok) {
 			setPrompt("");
@@ -98,7 +100,8 @@ export function PlainChatHome({ daemons, onStarted }: { daemons: Daemons; onStar
 					<div className="flex h-7 items-center justify-between gap-2">
 						<div className="flex min-w-0 items-center gap-1">
 							{attachments.button}
-							<AgentModelPicker catalog={catalog} settings={settings} onChange={(change) => setSettings((s) => ({ ...s, ...change }))} disabled={!daemonId || starting} />
+							<AgentModelPicker plain harness={harness} onHarnessChange={setHarness} catalog={catalog} settings={settings} onChange={(change) => setSettings((s) => ({ ...s, ...change }))} disabled={!daemonId || starting} />
+							<EffortPicker catalog={catalog} settings={settings} onChange={(change) => setSettings((s) => ({ ...s, ...change }))} disabled={!daemonId || starting} />
 						</div>
 						<div className="flex min-w-0 items-center gap-1.5">
 							{ready.length > 1 ? (
@@ -120,7 +123,7 @@ export function PlainChatHome({ daemons, onStarted }: { daemons: Daemons; onStar
 					</div>
 				</div>
 				<p className="m-0 pl-1.5 text-caption text-passive">
-					A plain chat: Claude can search the web and read the files you attach, nothing else.
+					A plain chat: {plainChatName(harness)} can search the web and read the files you attach, nothing else.
 					{ready.length > 1 && daemonId ? ` Kept on ${ready.find((d) => d.id === daemonId)?.label}.` : ""}
 				</p>
 				{shownError ? (

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentAccount } from "../../shared/bridge";
-import { formatCountdown, formatResetTime, fullestWindow, limitSeverity, planLabel, roundPercent, usageView } from "./usage-limits";
+import { formatCountdown, formatResetTime, fullestWindow, limitSeverity, planLabel, roundPercent, usageGroups, usageView } from "./usage-limits";
 
 const NOW = new Date("2026-12-08T13:24:00Z");
 
@@ -104,6 +104,33 @@ describe("usageView", () => {
 		expect(usageView(account({ signedIn: false, problemKind: "other_login" }), null)).toMatchObject({ text: "Sign in to Claude Code to see limits" });
 		expect(usageView(account({ problem: "timed out", problemKind: "unavailable" }), null)).toMatchObject({ text: "Limits unavailable", detail: "timed out" });
 		expect(usageView(account({ limits: { fetchedAt: NOW.toISOString(), windows: [] } }), null)).toMatchObject({ text: "No usage limits on this plan" });
+	});
+});
+
+describe("usageGroups", () => {
+	const limits = { fetchedAt: NOW.toISOString(), windows: [{ id: "primary", label: "Weekly", usedPercent: 5 }] };
+	const codex = (extra: Partial<AgentAccount> = {}) => account({ id: "device-codex", provider: "codex", plan: "plus", limits, ...extra });
+
+	it("shows every agent that is signed in, by name and plan", () => {
+		const groups = usageGroups([account({ plan: "pro", limits }), codex()], null);
+		expect(groups.map((g) => g.name)).toEqual(["Claude Pro", "Codex Plus"]);
+	});
+
+	it("leaves out the ones that are not", () => {
+		expect(usageGroups([account({ limits }), codex({ signedIn: false })], null).map((g) => g.provider)).toEqual(["claude"]);
+		expect(usageGroups([account({ signedIn: false }), codex()], null).map((g) => g.provider)).toEqual(["codex"]);
+	});
+
+	it("keeps one that could not be read, and says so", () => {
+		const failed = account({ signedIn: false, problem: "timed out", problemKind: "unavailable" });
+		expect(usageGroups([failed, codex()], null)).toMatchObject([{ name: "Claude", view: { text: "Limits unavailable", detail: "timed out" } }, { name: "Codex Plus" }]);
+		const missing = account({ signedIn: false, problem: "not found", problemKind: "cli_missing" });
+		expect(usageGroups([missing, codex()], null)[0].view).toMatchObject({ text: "Claude Code is not installed" });
+	});
+
+	it("falls back to Claude's message when nobody is signed in", () => {
+		expect(usageGroups([account({ signedIn: false }), codex({ signedIn: false })], null)).toMatchObject([{ name: "Claude", view: { text: "Sign in to Claude Code to see limits" } }]);
+		expect(usageGroups(null, null)).toMatchObject([{ view: { kind: "loading" } }]);
 	});
 });
 

@@ -342,6 +342,11 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE bots ADD COLUMN had_plugins INTEGER NOT NULL DEFAULT 0;
     UPDATE bots SET had_plugins = 1 WHERE id IN (SELECT bot_id FROM bot_plugins);
     "#,
+    // 24: how hard the chat's model thinks, as the agent names it; empty for
+    // the agent's default.
+    r#"
+    ALTER TABLE sessions ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+    "#,
 ];
 
 /// The schema version this build writes.
@@ -385,7 +390,7 @@ mod tests {
         assert_eq!(version, LATEST);
         conn.execute(
             "SELECT branch, base_ref, base_sha, workspace_kind, workspace_state, workspace_note,
-                 model, permission_mode, config_options, context_used, context_window, commands, commands_at, done_at
+                 model, effort, permission_mode, config_options, context_used, context_window, commands, commands_at, done_at
              FROM sessions",
             [],
         )

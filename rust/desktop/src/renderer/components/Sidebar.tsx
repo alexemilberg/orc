@@ -37,7 +37,7 @@ import { AppearanceMenu } from "./AppearanceMenu";
 import { openSettings } from "./SettingsDialog";
 import { settingsShortcutLabel } from "../lib/shortcuts";
 import { UsageMeters } from "./UsageMeters";
-import { useClaudeUsage, type DaemonProjects, type Daemons } from "../hooks";
+import { useUsage, type DaemonProjects, type Daemons } from "../hooks";
 import { sidebarChats } from "../lib/ended-chats";
 import { laneOf, useIdeas } from "../lib/ideas";
 import { peekOverlayClass, type PeekOverlay } from "./EdgePeek";
@@ -106,7 +106,7 @@ export function Sidebar({
 	const readyDaemons = (daemons ?? []).filter((d) => d.state.phase === "ready");
 	const ready = readyDaemons.length > 0;
 	// Claude's limits on the first daemon that is up: this computer's when it runs.
-	const usage = useClaudeUsage(readyDaemons[0]?.id ?? null);
+	const usage = useUsage(readyDaemons[0]?.id ?? null);
 	const { expanded, toggle, expand, keepOnly } = useExpandedProjects();
 	const waitingIdeas = useIdeas().filter((i) => laneOf(i) === "ideas").length;
 	// Once a daemon's list has loaded, drop its removed projects from the remembered set.

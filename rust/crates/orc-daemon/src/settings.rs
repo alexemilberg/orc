@@ -1,10 +1,10 @@
-//! A chat's model and permission mode, and the agent's settings catalog.
+//! A chat's model, effort and permission mode, and the agent's settings catalog.
 //!
 //! Agents over ACP advertise their settings as `configOptions`: usually a
 //! `mode` select and a `model` select, among others. The daemon stores the
 //! catalog per chat, the values the chat runs with, and answers in the Go
 //! API's shapes: `ConversationTurnSettingsPayload` (`approvalMode`,
-//! `planMode`, `model`) and `ConversationModelsResponse`, plus a Rust-only
+//! `planMode`, `model`, `reasoningEffort`) and `ConversationModelsResponse`, plus a Rust-only
 //! `permissionModes` list for the picker.
 //!
 //! Go's approval modes map onto each agent's modes ([`modes`]). Where the
@@ -16,6 +16,9 @@
 //! - OpenCode: the agents the launch adds (`orc-default`, `orc-accept-edits`,
 //!   `orc-auto`, `orc-bypass`, see `agent`) and its own `plan` agent. Its other
 //!   agents (`build`, the user's) are not offered.
+//!
+//! - Codex: our driver's own modes, which carry Go's names (see
+//!   `orc_codex::settings` for the sandbox and approval policy of each).
 //!
 //! Where it is not, the chat stores Go's names (`default`, `accept-edits`,
 //! `auto`, `bypass-permissions`, and `plan`) and the daemon enforces them: by
@@ -29,11 +32,11 @@
 //! - Grok: auto is `_meta.autoMode` on the session, bypass `--always-approve`.
 //!   It has no accept-edits and no plan mode.
 
-use orc_acp::{ConfigOption, parse_config_options};
+use orc_acp::{ConfigChoice, ConfigOption, parse_config_options};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent::Harness;
+use crate::agent::{Harness, supports_effort};
 use crate::envelope::ApiError;
 
 /// What a mode needs from the agent's launch. Chat modes that differ in this
@@ -141,6 +144,30 @@ const CLAUDE_MODES: &[Mode] = &[
     ),
 ];
 
+const CODEX_MODES: &[Mode] = &[
+    mode("default", "default", "Manual", MANUAL),
+    // Codex has no rule for edits alone: its sandbox is the project.
+    mode(
+        "accept-edits",
+        "accept-edits",
+        "Accept Edits",
+        "Edits and commands inside the project run without asking",
+    ),
+    mode(
+        "auto",
+        "auto",
+        "Auto",
+        "Codex reviews what goes beyond the project",
+    ),
+    mode("plan", "default", "Plan Mode", PLANS).plan(),
+    mode(
+        "bypass-permissions",
+        "bypass-permissions",
+        "Bypass Permissions",
+        NEVER_ASKS,
+    ),
+];
+
 const OPENCODE_MODES: &[Mode] = &[
     mode("orc-default", "default", "Manual", MANUAL),
     mode("orc-accept-edits", "accept-edits", "Accept Edits", EDITS).answers(Answers::Edits),
@@ -204,6 +231,7 @@ const GROK_MODES: &[Mode] = &[
 fn modes(harness: Harness) -> &'static [Mode] {
     match harness {
         Harness::ClaudeCode => CLAUDE_MODES,
+        Harness::Codex => CODEX_MODES,
         Harness::OpenCode => OPENCODE_MODES,
         Harness::Cursor => CURSOR_MODES,
         Harness::Grok => GROK_MODES,
@@ -319,7 +347,11 @@ pub fn to_stored(catalog: &[ConfigOption]) -> String {
     Value::Array(catalog.iter().map(ConfigOption::to_wire).collect()).to_string()
 }
 
-/// The catalog's option for `kind` (`mode` or `model`): by category, else by id.
+/// The kind ([`find`]) of the effort option.
+pub const EFFORT: &str = "thought_level";
+
+/// The catalog's option for `kind` (`mode`, `model` or [`EFFORT`]): by
+/// category, else by id.
 pub fn find<'a>(catalog: &'a [ConfigOption], kind: &str) -> Option<&'a ConfigOption> {
     catalog
         .iter()
@@ -354,11 +386,49 @@ pub fn offers(catalog: &[ConfigOption], kind: &str, value: &str) -> bool {
     find(catalog, kind).is_none_or(|o| o.choices().iter().any(|c| c.value == value))
 }
 
-/// `ConversationTurnSettingsPayload` for the chat's model and mode.
-pub fn selected_view(harness: Harness, model: &str, mode: &str) -> Value {
+/// Whether a new chat starts with this model.
+fn is_default(model: &ConfigChoice) -> bool {
+    model.value == "default"
+        || model
+            .meta
+            .as_ref()
+            .is_some_and(|m| m["orc"]["default"] == true)
+}
+
+/// The effort levels `model` takes, `default` left out. `None`: not known (a
+/// catalog from before the drivers said so tells only the current model's).
+fn efforts(catalog: &[ConfigOption], model: &ConfigChoice) -> Option<Vec<String>> {
+    let levels = model.meta.as_ref().map(|m| &m["orc"]["efforts"]);
+    if let Some(levels) = levels.and_then(Value::as_array) {
+        let levels = levels.iter().filter_map(Value::as_str);
+        return Some(levels.map(str::to_string).collect());
+    }
+    if current(catalog, "model") != Some(model.value.as_str()) {
+        return None;
+    }
+    let choices = find(catalog, EFFORT)?.choices().iter();
+    Some(
+        choices
+            .map(|c| c.value.clone())
+            .filter(|v| v != "default")
+            .collect(),
+    )
+}
+
+/// The effort `model` runs with unless another is picked, if the agent says.
+fn default_effort(model: &ConfigChoice) -> Option<&str> {
+    model.meta.as_ref()?["orc"]["defaultEffort"].as_str()
+}
+
+/// `ConversationTurnSettingsPayload` for the chat's model, effort and mode.
+/// The agent's default effort is left out.
+pub fn selected_view(harness: Harness, model: &str, effort: &str, mode: &str) -> Value {
     let mut v = json!({});
     if !model.is_empty() {
         v["model"] = json!(model);
+    }
+    if !effort.is_empty() && effort != "default" {
+        v["reasoningEffort"] = json!(effort);
     }
     if let Some((approval, plan)) = go_mode(harness, mode) {
         v["approvalMode"] = json!(approval);
@@ -370,7 +440,13 @@ pub fn selected_view(harness: Harness, model: &str, mode: &str) -> Value {
 }
 
 /// `ConversationModelsResponse` (plus `permissionModes`) for a catalog.
-pub fn models_view(harness: Harness, catalog: &[ConfigOption], model: &str, mode: &str) -> Value {
+pub fn models_view(
+    harness: Harness,
+    catalog: &[ConfigOption],
+    model: &str,
+    effort: &str,
+    mode: &str,
+) -> Value {
     let models: Vec<Value> = find(catalog, "model")
         .map(|o| {
             o.choices()
@@ -379,8 +455,16 @@ pub fn models_view(harness: Harness, catalog: &[ConfigOption], model: &str, mode
                     let mut m = json!({
                         "id": c.value,
                         "displayName": c.name,
-                        "default": c.value == "default",
+                        "default": is_default(c),
                     });
+                    if supports_effort(harness) {
+                        if let Some(levels) = efforts(catalog, c) {
+                            m["efforts"] = json!(levels);
+                        }
+                        if let Some(level) = default_effort(c) {
+                            m["defaultEffort"] = json!(level);
+                        }
+                    }
                     if let Some(d) = &c.description {
                         m["description"] = json!(d);
                     }
@@ -391,7 +475,7 @@ pub fn models_view(harness: Harness, catalog: &[ConfigOption], model: &str, mode
         .unwrap_or_default();
     json!({
         "models": models,
-        "selected": selected_view(harness, model, mode),
+        "selected": selected_view(harness, model, effort, mode),
         "permissionModes": permission_modes(harness, catalog),
     })
 }
@@ -445,22 +529,27 @@ fn permission_modes(harness: Harness, catalog: &[ConfigOption]) -> Vec<Value> {
 pub struct SettingsInput {
     #[serde(default)]
     pub model: Option<String>,
+    /// One of the model's effort levels, or `default` for its own.
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub approval_mode: Option<String>,
     #[serde(default)]
     pub plan_mode: Option<bool>,
 }
 
-/// What to change: the model and the agent's mode id (`None`: unchanged).
+/// What to change: the model, its effort and the agent's mode id (`None`:
+/// unchanged).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Change {
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub mode: Option<String>,
 }
 
 impl Change {
     pub fn is_empty(&self) -> bool {
-        self.model.is_none() && self.mode.is_none()
+        self.model.is_none() && self.effort.is_none() && self.mode.is_none()
     }
 }
 
@@ -473,7 +562,64 @@ fn invalid_approval(mode: &str) -> ApiError {
     )
 }
 
-/// Resolves Go's fields against the chat's current mode and catalog.
+/// The effort to set for `wanted` with `model` (empty: the agent's default).
+/// What is not known yet is accepted, to be checked when the agent starts.
+fn resolve_effort(
+    harness: Harness,
+    wanted: Option<&str>,
+    model: &str,
+    catalog: &[ConfigOption],
+) -> Result<Option<String>, ApiError> {
+    let Some(wanted) = wanted.map(str::trim).filter(|e| !e.is_empty()) else {
+        return Ok(None);
+    };
+    let choice = find(catalog, "model").and_then(|o| {
+        o.choices().iter().find(|c| match model {
+            "" => is_default(c),
+            model => c.value == model,
+        })
+    });
+    if wanted == "default" {
+        let own = choice.and_then(default_effort).unwrap_or(wanted);
+        return Ok(Some(own.to_string()));
+    }
+    let levels = choice.and_then(|c| efforts(catalog, c));
+    if !supports_effort(harness) || levels.is_some_and(|l| !l.iter().any(|e| e == wanted)) {
+        return Err(effort_not_offered(wanted));
+    }
+    Ok(Some(wanted.to_string()))
+}
+
+/// The effort to store for a chat whose agent is not running when its model
+/// goes from `old` to `new`: as our drivers do on a running one, only an
+/// effort that was picked and that the new model has is kept. `Some("")`:
+/// back to the new model's own.
+pub fn effort_after_model(
+    catalog: &[ConfigOption],
+    effort: &str,
+    old: &str,
+    new: &str,
+) -> Option<String> {
+    let model =
+        |id: &str| find(catalog, "model").and_then(|o| o.choices().iter().find(|c| c.value == id));
+    if effort.is_empty() || old == new {
+        return None;
+    }
+    let picked = effort != "default" && model(old).and_then(default_effort) != Some(effort);
+    let has = model(new)
+        .and_then(|m| efforts(catalog, m))
+        .is_none_or(|levels| levels.iter().any(|l| l == effort));
+    (!picked || !has).then(String::new)
+}
+
+pub fn effort_not_offered(effort: &str) -> ApiError {
+    ApiError::bad_request(
+        "EFFORT_NOT_OFFERED",
+        format!("This model does not offer the effort {effort:?}."),
+    )
+}
+
+/// Resolves Go's fields against the chat's current model, mode and catalog.
 /// In Claude Code and OpenCode plan mode is one of the permission modes, not
 /// a switch on top of one, so naming an approval mode leaves plan mode unless
 /// `planMode: true` is sent with it (plan wins). Turning plan mode off
@@ -482,6 +628,7 @@ fn invalid_approval(mode: &str) -> ApiError {
 pub fn resolve(
     harness: Harness,
     input: &SettingsInput,
+    current_model: &str,
     current_mode: &str,
     catalog: &[ConfigOption],
 ) -> Result<Change, ApiError> {
@@ -499,6 +646,12 @@ pub fn resolve(
             format!("This agent does not offer the model {model:?}."),
         ));
     }
+    let effort = resolve_effort(
+        harness,
+        input.reasoning_effort.as_deref(),
+        model.as_deref().unwrap_or(current_model),
+        catalog,
+    )?;
     let approval = input.approval_mode.as_deref().filter(|m| !m.is_empty());
     let mode = match (approval, input.plan_mode) {
         (None, None) => None,
@@ -535,7 +688,11 @@ pub fn resolve(
             }
         }
     };
-    Ok(Change { model, mode })
+    Ok(Change {
+        model,
+        effort,
+        mode,
+    })
 }
 
 #[cfg(test)]
@@ -558,9 +715,103 @@ mod tests {
         ] }))
     }
 
+    /// For a chat on the agent's default model.
+    fn resolve(
+        harness: Harness,
+        input: &SettingsInput,
+        mode: &str,
+        catalog: &[ConfigOption],
+    ) -> Result<Change, ApiError> {
+        super::resolve(harness, input, "", mode, catalog)
+    }
+
+    #[test]
+    fn effort_follows_the_model() {
+        let models = |efforts: Value| {
+            parse_config_options(&json!({ "configOptions": [
+                { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "big",
+                  "options": [
+                    { "value": "big", "name": "Big", "_meta": { "orc": efforts } },
+                    { "value": "small", "name": "Small", "_meta": { "orc": { "efforts": [] } } }
+                  ] },
+                { "id": "e", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "low",
+                  "options": [{ "value": "default", "name": "Default" }, { "value": "low", "name": "Low" }] }
+            ] }))
+        };
+        let codex =
+            models(json!({ "efforts": ["low", "high"], "defaultEffort": "low", "default": true }));
+        // Kept with the chat, what the driver said about each model included.
+        assert_eq!(parse_stored(&to_stored(&codex)), codex);
+        let v = models_view(Harness::Codex, &codex, "big", "high", "default");
+        assert_eq!(v["selected"]["reasoningEffort"], "high");
+        assert_eq!(
+            v["models"],
+            json!([
+                { "id": "big", "displayName": "Big", "default": true, "efforts": ["low", "high"], "defaultEffort": "low" },
+                { "id": "small", "displayName": "Small", "default": false, "efforts": [] },
+            ])
+        );
+        let pick = |harness,
+                    catalog: &[ConfigOption],
+                    current: &str,
+                    model: Option<&str>,
+                    effort: &str| {
+            let wanted = SettingsInput {
+                reasoning_effort: Some(effort.into()),
+                ..input(model, None, None)
+            };
+            super::resolve(harness, &wanted, current, "", catalog)
+                .map(|c| c.effort.unwrap())
+                .map_err(|e| e.code)
+        };
+        let x = Harness::Codex;
+        assert_eq!(pick(x, &codex, "", None, "high").unwrap(), "high");
+        assert_eq!(
+            pick(x, &codex, "small", Some("big"), "default").unwrap(),
+            "low"
+        );
+        for (current, model) in [("small", None), ("big", Some("small"))] {
+            assert_eq!(
+                pick(x, &codex, current, model, "high").unwrap_err(),
+                "EFFORT_NOT_OFFERED"
+            );
+        }
+        assert_eq!(
+            pick(x, &[], "", None, "high").unwrap(),
+            "high",
+            "checked later"
+        );
+        assert!(pick(Harness::OpenCode, &codex, "", None, "high").is_err());
+
+        // A catalog stored before the drivers said: the current model's only.
+        let old = models(Value::Null);
+        let v = models_view(C, &old, "big", "default", "default");
+        assert_eq!(v["models"][0]["efforts"], json!(["low"]));
+        assert_eq!(v["selected"].get("reasoningEffort"), None);
+        assert_eq!(pick(C, &old, "big", None, "default").unwrap(), "default");
+    }
+
+    #[test]
+    fn a_sleeping_chats_new_model_brings_its_own_effort() {
+        let choice = |id: &str, default: &str, efforts: &[&str]| json!({ "value": id, "name": id, "_meta": { "orc": { "efforts": efforts, "defaultEffort": default } } });
+        let catalog = parse_config_options(&json!({ "configOptions": [
+            { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
+              "options": [choice("a", "low", &["low", "high"]), choice("b", "medium", &["low", "medium", "high"]),
+                          choice("c", "low", &["low"])] },
+        ] }));
+        let after = |effort, new| effort_after_model(&catalog, effort, "a", new);
+        let own = Some(String::new());
+        assert_eq!(after("low", "b"), own, "a's default was never picked");
+        assert_eq!(after("high", "b"), None, "picked, and b has it");
+        assert_eq!(after("high", "c"), own, "c does not");
+        assert_eq!(after("low", "a"), None, "no new model");
+        assert_eq!(after("", "b"), None);
+    }
+
     fn input(model: Option<&str>, approval: Option<&str>, plan: Option<bool>) -> SettingsInput {
         SettingsInput {
             model: model.map(str::to_string),
+            reasoning_effort: None,
             approval_mode: approval.map(str::to_string),
             plan_mode: plan,
         }
@@ -677,7 +928,7 @@ mod tests {
     #[test]
     fn views() {
         let c = catalog();
-        let v = models_view(C, &c, "opus", "plan");
+        let v = models_view(C, &c, "opus", "default", "plan");
         assert_eq!(
             v["models"][0],
             json!({ "id": "default", "displayName": "Default (recommended)", "default": true })
@@ -695,7 +946,7 @@ mod tests {
         );
         assert_eq!(modes[2]["planMode"], true);
 
-        let empty = models_view(C, &[], "", "");
+        let empty = models_view(C, &[], "", "", "");
         assert_eq!(empty["models"], json!([]));
         assert_eq!(empty["selected"], json!({}));
         assert_eq!(empty["permissionModes"].as_array().unwrap().len(), 4);
@@ -761,7 +1012,7 @@ mod tests {
         );
 
         // The picker uses our names and order, without `build`.
-        let v = models_view(O, &c, "", "orc-accept-edits");
+        let v = models_view(O, &c, "", "", "orc-accept-edits");
         let names: Vec<_> = v["permissionModes"]
             .as_array()
             .unwrap()
@@ -781,7 +1032,7 @@ mod tests {
         assert_eq!(v["selected"], json!({ "approvalMode": "accept-edits" }));
         // Before OpenCode has reported: all five, auto included.
         assert_eq!(
-            models_view(O, &[], "", "")["permissionModes"]
+            models_view(O, &[], "", "", "")["permissionModes"]
                 .as_array()
                 .unwrap()
                 .len(),
@@ -807,7 +1058,7 @@ mod tests {
     fn cursor_modes_are_ours() {
         let h = Harness::Cursor;
         let c = cursor_catalog("agent");
-        let names: Vec<_> = models_view(h, &c, "", "auto")["permissionModes"]
+        let names: Vec<_> = models_view(h, &c, "", "", "auto")["permissionModes"]
             .as_array()
             .unwrap()
             .iter()
@@ -868,7 +1119,7 @@ mod tests {
             { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "grok-4.7",
               "options": [{ "value": "grok-4.7", "name": "Grok 4.7" }] }
         ] }));
-        let v = models_view(h, &c, "grok-4.7", "auto");
+        let v = models_view(h, &c, "grok-4.7", "", "auto");
         assert_eq!(v["permissionModes"].as_array().unwrap().len(), 3);
         assert_eq!(
             v["selected"],

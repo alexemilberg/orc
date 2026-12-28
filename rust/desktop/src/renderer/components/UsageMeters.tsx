@@ -3,8 +3,8 @@ import { ChevronRight, CircleAlert, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { AgentAccountLimitWindow } from "../../shared/bridge";
-import type { ClaudeUsageState } from "../hooks";
-import { formatCountdown, formatResetTime, fullestWindow, limitSeverity, roundPercent, usageView, type LimitSeverity } from "../lib/usage-limits";
+import type { UsageState } from "../hooks";
+import { formatCountdown, formatResetTime, fullestWindow, limitSeverity, roundPercent, usageGroups, type LimitSeverity, type UsageView } from "../lib/usage-limits";
 
 /** The bar and its percent share the context meter's colours: amber when low on room, red when out. */
 const TONE: Record<LimitSeverity, string> = {
@@ -53,19 +53,23 @@ function useUsageOpen(): [boolean, () => void] {
 }
 
 /**
- * Claude's usage limits in the sidebar, above the daemon status: the
- * five-hour session and the week (plus any model-specific weeks the plan
- * has), each as a percent, the time until it resets and a thin bar.
+ * The agents' usage limits in the sidebar, above the daemon status: Claude's
+ * five-hour session and week (plus any model-specific weeks the plan has) and
+ * Codex's, each as a percent, the time until it resets and a thin bar. One
+ * agent is named in the header; two each get a line above their limits.
  * Folded, one line stays with the percent of the limit closest to running out.
  */
-export function UsageMeters({ usage }: { usage: ClaudeUsageState }) {
+export function UsageMeters({ usage }: { usage: UsageState }) {
 	const now = useNow();
-	const view = usageView(usage.account, usage.error);
+	const groups = usageGroups(usage.accounts, usage.error);
+	const only = groups.length === 1 ? groups[0] : null;
 	const [open, toggle] = useUsageOpen();
 	const bodyId = useId();
-	const fullest = !open && view.kind === "limits" ? fullestWindow(view.windows) : null;
+	const fullest = open ? null : fullestWindow(groups.flatMap((g) => (g.view.kind === "limits" ? g.view.windows : [])));
+	const fullestOf = groups.find((g) => g.view.kind === "limits" && fullest !== null && g.view.windows.includes(fullest));
+	const fullestLabel = fullest ? (only ? fullest.label : `${fullestOf?.name} · ${fullest.label}`) : "";
 	return (
-		<section aria-label="Claude usage" data-usage-meters="" className="shrink-0 border-t border-border px-3 py-1">
+		<section aria-label="Usage" data-usage-meters="" className="shrink-0 border-t border-border px-3 py-1">
 			<div className="flex h-7 items-center gap-1.5">
 				<button
 					type="button"
@@ -77,17 +81,11 @@ export function UsageMeters({ usage }: { usage: ClaudeUsageState }) {
 				>
 					<ChevronRight aria-hidden size={12} className={cn("shrink-0 transition-[rotate] duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} />
 					<span className="text-caption">Usage</span>
-					{view.kind === "limits" && view.plan ? <span className="truncate text-caption text-passive">Claude {view.plan}</span> : null}
-					{view.kind === "limits" && view.stale ? (
-						// The limits shown are from an earlier reading; the tooltip says why.
-						<span title={view.stale} className="flex shrink-0 text-status-in-review">
-							<CircleAlert aria-hidden size={12} />
-							<span className="sr-only">{view.stale}</span>
-						</span>
-					) : null}
+					{only?.view.kind === "limits" ? <span className="truncate text-caption text-passive">{only.name}</span> : null}
+					{only ? <Stale view={only.view} /> : null}
 					{fullest ? (
-						<span title={`${fullest.label} used`} className={cn("ml-auto shrink-0 text-caption tabular-nums", PERCENT[limitSeverity(fullest.usedPercent)])}>
-							{roundPercent(fullest.usedPercent)}%<span className="sr-only"> of {fullest.label} used</span>
+						<span title={`${fullestLabel} used`} className={cn("ml-auto shrink-0 text-caption tabular-nums", PERCENT[limitSeverity(fullest.usedPercent)])}>
+							{roundPercent(fullest.usedPercent)}%<span className="sr-only"> of {fullestLabel} used</span>
 						</span>
 					) : null}
 				</button>
@@ -105,18 +103,50 @@ export function UsageMeters({ usage }: { usage: ClaudeUsageState }) {
 					</Button>
 				) : null}
 			</div>
-			{!open ? null : view.kind === "limits" ? (
-				<ul id={bodyId} className="mt-0 mb-1.5 flex list-none flex-col gap-2 p-0">
-					{view.windows.map((w) => (
-						<LimitRow key={w.id} window={w} now={now} />
+			{open ? (
+				<div id={bodyId} className="mb-1.5 flex flex-col gap-3">
+					{groups.map((group) => (
+						<div key={group.provider} data-usage-provider={group.provider}>
+							{only ? null : (
+								<div className="mb-1 flex items-center gap-1.5 text-caption text-passive">
+									<span className="truncate">{group.name}</span>
+									<Stale view={group.view} />
+								</div>
+							)}
+							<Limits view={group.view} now={now} />
+						</div>
 					))}
-				</ul>
-			) : (
-				<p id={bodyId} className="mt-0 mb-1.5 truncate text-caption text-passive" title={view.kind === "message" ? view.detail : undefined}>
-					{view.kind === "message" ? view.text : "Checking limits…"}
-				</p>
-			)}
+				</div>
+			) : null}
 		</section>
+	);
+}
+
+/** Marks limits from an earlier reading; the tooltip says why. */
+function Stale({ view }: { view: UsageView }) {
+	if (view.kind !== "limits" || !view.stale) return null;
+	return (
+		<span title={view.stale} className="flex shrink-0 text-status-in-review">
+			<CircleAlert aria-hidden size={12} />
+			<span className="sr-only">{view.stale}</span>
+		</span>
+	);
+}
+
+function Limits({ view, now }: { view: UsageView; now: Date }) {
+	if (view.kind !== "limits") {
+		return (
+			<p className="m-0 truncate text-caption text-passive" title={view.kind === "message" ? view.detail : undefined}>
+				{view.kind === "message" ? view.text : "Checking limits…"}
+			</p>
+		);
+	}
+	return (
+		<ul className="m-0 flex list-none flex-col gap-2 p-0">
+			{view.windows.map((w) => (
+				<LimitRow key={w.id} window={w} now={now} />
+			))}
+		</ul>
 	);
 }
 

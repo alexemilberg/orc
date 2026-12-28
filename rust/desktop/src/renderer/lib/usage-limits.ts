@@ -34,14 +34,14 @@ export function formatResetTime(resetsAt: string, now: Date, locale?: string): s
 	return sameDay ? `today ${time}` : `${at.toLocaleDateString(locale, { weekday: "short" })} ${time}`;
 }
 
-/** Claude's plan as people write it: "pro" → "Pro", "max" → "Max". */
+/** A plan as people write it: "pro" → "Pro", "max" → "Max". */
 export function planLabel(plan: string | undefined): string | null {
 	const p = plan?.trim();
 	if (!p) return null;
 	return p.charAt(0).toUpperCase() + p.slice(1);
 }
 
-/** What the sidebar shows for the device account. */
+/** What the sidebar shows for one agent's login. */
 export type UsageView =
 	| { kind: "loading" }
 	| { kind: "message"; text: string; detail?: string }
@@ -73,7 +73,35 @@ export function usageView(account: AgentAccount | null | undefined, failed: stri
 		return { kind: "limits", windows: ordered(windows), plan: planLabel(account.plan), stale: account.problem || undefined };
 	}
 	if (account.problemKind === "cli_missing") return { kind: "message", text: "Claude Code is not installed", detail: account.problem };
+	// Before the login: a first reading that failed cannot tell whether there is one.
+	if (account.problemKind === "unavailable") return { kind: "message", text: "Limits unavailable", detail: account.problem };
 	if (!account.signedIn) return { kind: "message", text: "Sign in to Claude Code to see limits", detail: account.problem };
 	if (account.problem) return { kind: "message", text: "Limits unavailable", detail: account.problem };
 	return { kind: "message", text: "No usage limits on this plan" };
+}
+
+/** One agent's part of the usage meters. */
+export interface UsageGroup {
+	provider: AgentAccount["provider"];
+	/** "Claude", or "Claude Pro" once the plan is known. */
+	name: string;
+	view: UsageView;
+}
+
+const PROVIDERS: Record<AgentAccount["provider"], string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
+
+/**
+ * The agents to show: those signed in, and those whose login could not be
+ * read (that is a problem to tell), in the daemon's order. With none,
+ * Claude alone, whose view then says what is missing.
+ */
+export function usageGroups(accounts: readonly AgentAccount[] | null, failed: string | null): UsageGroup[] {
+	const known = accounts?.filter((a) => a.signedIn || a.problemKind === "unavailable" || a.problemKind === "cli_missing") ?? [];
+	const shown = known.length > 0 ? known : [accounts?.find((a) => a.provider === "claude")];
+	return shown.map((account) => {
+		const view = usageView(account, failed);
+		const provider = account?.provider ?? "claude";
+		const plan = view.kind === "limits" ? view.plan : null;
+		return { provider, name: plan ? `${PROVIDERS[provider]} ${plan}` : PROVIDERS[provider], view };
+	});
 }

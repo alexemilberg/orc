@@ -15,7 +15,7 @@ export const OPTION_MENU_ROW =
 
 const OPTION_MENU_LABEL = "px-2 py-1.5 text-micro tracking-wide text-passive";
 
-const MENU_GHOST_TRIGGER_CHROME = cn(
+export const MENU_GHOST_TRIGGER_CHROME = cn(
 	"inline-flex items-center max-w-full min-w-0 border-0 text-foreground motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50",
 	GHOST_PILL_CLASS,
 );

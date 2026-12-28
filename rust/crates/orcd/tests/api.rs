@@ -27,6 +27,8 @@ fn fake_agent() -> AgentSettings {
     AgentSettings {
         // Cargo builds the package's binaries for its integration tests.
         acp_command: Some(env!("CARGO_BIN_EXE_fake-acp-agent").into()),
+        // Never the Codex of whoever runs the tests.
+        codex_executable: Some(env!("CARGO_BIN_EXE_fake-codex").into()),
         ..Default::default()
     }
 }
@@ -1350,7 +1352,7 @@ async fn crashes_start_failures_and_bad_requests() {
         (status, body["code"].as_str()),
         (StatusCode::NOT_FOUND, Some("PROJECT_NOT_FOUND"))
     );
-    let (status, body) = spawn(json!({ "projectId": project_id, "harness": "codex" })).await;
+    let (status, body) = spawn(json!({ "projectId": project_id, "harness": "aider" })).await;
     assert_eq!(
         (status, body["code"].as_str()),
         (StatusCode::BAD_REQUEST, Some("UNKNOWN_HARNESS"))
@@ -1682,7 +1684,7 @@ async fn a_plain_chat_needs_no_project() {
     let conv = wait_for(&d, &coder, "the coder's profile", |c| all_done(c, 1)).await;
     assert_eq!(texts(&conv, "assistant"), ["profile: "]);
 
-    // Only Claude Code can run without its coding tools, so far.
+    // Only our own drivers can take the coding tools away.
     let (status, body) = spawn_plain_chat(&d, json!({ "harness": "cursor" })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["code"], "HARNESS_NOT_SUPPORTED");
@@ -2129,7 +2131,7 @@ async fn chat_offers_its_agents_slash_commands() {
     assert_eq!(status, StatusCode::OK, "{skills}");
     assert_eq!(skills, json!({ "fromOtherProject": false, "skills": [] }));
     let (status, _) = d
-        .json(reqwest::Method::GET, "/agents/codex/skills", None)
+        .json(reqwest::Method::GET, "/agents/aider/skills", None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
@@ -2227,7 +2229,7 @@ async fn chat_settings_and_context_usage() {
     assert_eq!(agent["models"], json!([]));
     assert_eq!(agent["permissionModes"].as_array().unwrap().len(), 4);
     let (status, body) = d
-        .json(reqwest::Method::GET, "/agents/codex/models", None)
+        .json(reqwest::Method::GET, "/agents/aider/models", None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["code"], "UNKNOWN_HARNESS");
@@ -2390,6 +2392,186 @@ async fn spawn_harness_chat(d: &Daemon, project: &str, harness: &str, extra: Val
     let sid = body["session"]["id"].as_str().unwrap().to_string();
     wait_for(d, &sid, "the first turn", |c| all_done(c, 1)).await;
     sid
+}
+
+/// Codex chats: `orcd codex-acp` over the scripted Codex.
+fn native_codex(home: &Path) -> AgentSettings {
+    AgentSettings {
+        orcd_executable: Some(env!("CARGO_BIN_EXE_orcd").into()),
+        env: vec![("CODEX_HOME".into(), home.to_string_lossy().into_owned())],
+        ..fake_agent()
+    }
+}
+
+/// A Codex chat takes every mode without a restart, asks through the daemon,
+/// and is resumed after Codex dies or the daemon restarts.
+#[tokio::test]
+async fn codex_chats_run_plan_and_resume() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let codex = tempfile::tempdir().unwrap();
+    let agents = native_codex(codex.path());
+    let d = Daemon::start_in(home.path().join("orcd"), agents.clone()).await;
+    let project_id = project(&d, work.path(), "codex").await;
+    let extra = json!({ "permissionMode": "auto", "effort": "high" });
+    let sid = spawn_harness_chat(&d, &project_id, "codex", extra).await;
+    let conv = conversation(&d, &sid).await;
+    assert_eq!(texts(&conv, "assistant"), ["Echo: hello"]);
+    assert_eq!(
+        conv["settings"],
+        json!({ "model": "fake-large", "reasoningEffort": "high", "approvalMode": "auto" })
+    );
+
+    let models = models_of(&d, &sid).await;
+    assert_eq!(models["models"][0]["default"], true);
+    assert_eq!(models["models"][0]["efforts"], json!(["medium", "high"]));
+    assert_eq!(models["models"][0]["defaultEffort"], "medium");
+    assert_eq!(models["models"][1]["efforts"], json!(["medium"]));
+    let modes: Vec<&str> = models["permissionModes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["planMode"] != true)
+        .map(|m| m["approvalMode"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        modes,
+        ["default", "accept-edits", "auto", "bypass-permissions"]
+    );
+
+    let last = |conv: &Value| texts(conv, "assistant").last().cloned().unwrap();
+    for (turns, effort, runs) in [(2, "default", "medium"), (3, "high", "high")] {
+        let (status, body) = patch_settings(&d, &sid, json!({ "reasoningEffort": effort })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["reasoningEffort"], runs);
+        send(&d, &sid, "settings").await;
+        let conv = wait_for(&d, &sid, "the effort's turn", |c| all_done(c, turns)).await;
+        let expected = format!("settings: workspaceWrite on-request auto_review fake-large {runs}");
+        assert_eq!(last(&conv), expected);
+    }
+    // The new model has no such effort: its own.
+    let change = json!({ "approvalMode": "accept-edits", "model": "fake-small" });
+    let (status, body) = patch_settings(&d, &sid, change).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["reasoningEffort"], "medium");
+    let (status, body) = patch_settings(&d, &sid, json!({ "reasoningEffort": "high" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "EFFORT_NOT_OFFERED");
+    send(&d, &sid, "settings").await;
+    let conv = wait_for(&d, &sid, "the settings turn", |c| all_done(c, 4)).await;
+    assert_eq!(
+        last(&conv),
+        "settings: workspaceWrite on-request user fake-small medium"
+    );
+
+    // Its plan is approved like Claude Code's, and the chat leaves plan mode.
+    let (status, _) = patch_settings(&d, &sid, json!({ "planMode": true })).await;
+    assert_eq!(status, StatusCode::OK);
+    send(&d, &sid, "build it").await;
+    resolve_first_pending(&d, &sid, "default").await;
+    let conv = wait_for(&d, &sid, "the plan's turn", |c| all_done(c, 5)).await;
+    assert_eq!(
+        last(&conv),
+        "Implementing with readOnly on-request user fake-small medium"
+    );
+    assert_eq!(
+        conv["settings"],
+        json!({ "model": "fake-small", "reasoningEffort": "medium", "approvalMode": "default" })
+    );
+
+    // The user sees what more access they would give.
+    send(&d, &sid, "access").await;
+    let conv = wait_for(&d, &sid, "the request for access", |c| {
+        activities(c, "approval")
+            .iter()
+            .any(|a| a["status"] == "pending")
+    })
+    .await;
+    let approvals = activities(&conv, "approval");
+    let asked = approvals.iter().find(|a| a["status"] == "pending").unwrap();
+    assert_eq!(
+        asked["detail"]["preview"],
+        "To publish it\n\nUse the network\nWrite in /srv"
+    );
+    resolve_first_pending(&d, &sid, "reject").await;
+    let conv = wait_for(&d, &sid, "the refused access", |c| all_done(c, 6)).await;
+    assert_eq!(last(&conv), "granted: {}");
+
+    // Codex dies: the turn fails, and the next message goes on.
+    send(&d, &sid, "crash").await;
+    let conv = wait_for(&d, &sid, "the crash", |c| {
+        c["turns"][6]["state"] == "failed"
+    })
+    .await;
+    assert_eq!(conv["turns"][6]["state"], "failed", "{conv:#}");
+    assert_eq!(send(&d, &sid, "settings").await, StatusCode::ACCEPTED);
+    let settings = "settings: readOnly on-request user fake-small medium";
+    wait_for(&d, &sid, "the turn after the crash", |c| {
+        texts(c, "assistant").last().is_some_and(|t| t == settings)
+    })
+    .await;
+
+    // The same conversation after the daemon restarts.
+    d.stop().await;
+    let d = Daemon::start_in(home.path().join("orcd"), agents).await;
+    assert_eq!(send(&d, &sid, "still there").await, StatusCode::ACCEPTED);
+    wait_for(&d, &sid, "the turn after the restart", |c| {
+        texts(c, "assistant")
+            .last()
+            .is_some_and(|t| t == "Echo: still there")
+    })
+    .await;
+    d.stop().await;
+}
+
+/// A plain chat on Codex: the driver is told it is one, and reads the files
+/// attached to it.
+#[tokio::test]
+async fn codex_runs_plain_chats() {
+    let home = tempfile::tempdir().unwrap();
+    let codex = tempfile::tempdir().unwrap();
+    let agents = native_codex(codex.path());
+    let d = Daemon::start_in(home.path().join("orcd"), agents.clone()).await;
+    let (status, body) = spawn_plain_chat(
+        &d,
+        json!({ "harness": "codex", "prompt": "locked", "effort": "high" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let sid = body["session"]["id"].as_str().unwrap().to_string();
+    let conv = wait_for(&d, &sid, "the first turn", |c| all_done(c, 1)).await;
+    assert_eq!(conv["settings"]["reasoningEffort"], "high");
+    let said = texts(&conv, "assistant").concat();
+    assert_eq!(
+        said,
+        "env [] shell false mail false tool \"read_attachment\" prompt true sandbox readOnly note true"
+    );
+
+    // Still one after a restart.
+    d.stop().await;
+    let d = Daemon::start_in(home.path().join("orcd"), agents).await;
+    assert_eq!(send(&d, &sid, "locked").await, StatusCode::ACCEPTED);
+    let conv = wait_for(&d, &sid, "the turn after", |c| all_done(c, 2)).await;
+    assert_eq!(conv["settings"]["reasoningEffort"], "high", "still picked");
+    let said = texts(&conv, "assistant").last().cloned().unwrap();
+    assert!(said.starts_with("env [] shell false mail false"), "{said}");
+    d.stop().await;
+}
+
+/// Codex's limits stand beside Claude Code's.
+#[tokio::test]
+async fn the_device_account_reports_codexs_limits() {
+    let d = Daemon::start().await;
+    let (status, body) = d.json(reqwest::Method::GET, "/agents/accounts", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let account = &body["accounts"][1];
+    assert_eq!(account["id"], "device-codex");
+    assert_eq!(account["provider"], "codex");
+    assert_eq!(account["plan"], "plus");
+    let windows = account["limits"]["windows"].as_array().unwrap();
+    assert_eq!(windows[0]["label"], "Session (5h)");
+    assert_eq!(windows[1]["usedPercent"], 40.0);
+    d.stop().await;
 }
 
 /// Asks the fake agent how it was launched; `n` is the turn count after.
@@ -3278,10 +3460,25 @@ async fn the_native_driver_offers_settings_titles_and_plan_mode() {
         !mode_names(&models).contains(&"Auto".to_string()),
         "haiku has no auto mode"
     );
-    let (status, selected) = patch_settings(&d, &sid, json!({ "model": "opus" })).await;
+    // Nor has it effort levels.
+    let (status, body) = patch_settings(&d, &sid, json!({ "reasoningEffort": "high" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "EFFORT_NOT_OFFERED");
+    let change = json!({ "model": "opus", "reasoningEffort": "high" });
+    let (status, selected) = patch_settings(&d, &sid, change).await;
     assert_eq!(status, StatusCode::OK, "{selected}");
     assert_eq!(selected["model"], "opus");
+    assert_eq!(selected["reasoningEffort"], "high");
+    let (_, selected) = patch_settings(&d, &sid, json!({ "reasoningEffort": "default" })).await;
+    assert_eq!(selected.get("reasoningEffort"), None, "{selected}");
+    let (_, selected) = patch_settings(&d, &sid, json!({ "reasoningEffort": "low" })).await;
+    assert_eq!(selected["reasoningEffort"], "low");
     let models = models_of(&d, &sid).await;
+    assert_eq!(
+        models["models"][1]["efforts"],
+        json!(["low", "medium", "high"])
+    );
+    assert_eq!(models["models"][2]["efforts"], json!([]));
     assert!(
         mode_names(&models).contains(&"Auto".to_string()),
         "{models}"
@@ -3312,7 +3509,7 @@ async fn the_native_driver_offers_settings_titles_and_plan_mode() {
     assert_eq!(texts(&conv, "assistant")[1], "Plan approved.");
     assert_eq!(
         conv["settings"],
-        json!({ "model": "opus", "approvalMode": "accept-edits" })
+        json!({ "model": "opus", "reasoningEffort": "low", "approvalMode": "accept-edits" })
     );
 
     // Keeping on planning stays in plan mode.

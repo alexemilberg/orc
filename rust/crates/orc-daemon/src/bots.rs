@@ -403,7 +403,10 @@ impl Bots {
         };
         let mut name = String::new();
         apply(&mut bot, &mut name, &input)?;
-        let model = self.sessions.offered_model(harness, input.model).await?;
+        let (model, effort) = self
+            .sessions
+            .offered_model(harness, input.model, None)
+            .await?;
         let new = NewSession {
             kind: Kind::Bot,
             folder: None,
@@ -411,6 +414,7 @@ impl Bots {
             display_name: Some(name),
             harness,
             model,
+            effort,
             first: None,
         };
         let session = self
@@ -570,6 +574,7 @@ impl Bots {
             display_name: Some(title.clone()),
             harness: Harness::of_record(&session.harness),
             model: session.model.clone(),
+            effort: session.effort.clone(),
             instructions: worker_persona(&session.display_name, &bot, &memories),
             first: Some((new_id("turn"), first)),
         };

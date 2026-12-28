@@ -210,6 +210,9 @@ pub struct ConfigChoice {
     pub value: String,
     pub name: String,
     pub description: Option<String>,
+    /// The choice's `_meta`, kept as it came. Our own drivers say there
+    /// which effort levels a model takes (`_meta.orc`).
+    pub meta: Option<Value>,
 }
 
 impl ConfigOption {
@@ -252,6 +255,9 @@ impl ConfigOption {
                         if let Some(d) = &c.description {
                             o["description"] = json!(d);
                         }
+                        if let Some(meta) = &c.meta {
+                            o["_meta"] = meta.clone();
+                        }
                         o
                     })
                     .collect();
@@ -292,6 +298,7 @@ fn select_choices(options: &Value) -> Vec<ConfigChoice> {
                 value: value.to_string(),
                 name: o["name"].as_str().unwrap_or(value).to_string(),
                 description: o["description"].as_str().map(str::to_string),
+                meta: o.get("_meta").filter(|m| m.is_object()).cloned(),
             });
         }
     }
@@ -314,7 +321,7 @@ pub struct Prompt {
     pub text: String,
     pub images: Vec<PromptImage>,
     /// A note for the agent beside the message, never part of its text
-    /// (`_meta.orc.context`; only our Claude Code driver reads it).
+    /// (`_meta.orc.context`; only our own drivers read it).
     pub context: Option<String>,
 }
 
@@ -560,6 +567,16 @@ pub fn tool_from_wire(params: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// What the user must know before allowing it, beyond the title: why it is
+/// asked, and any access it grants (orc's extension: the request's
+/// `_meta.orc.notice`).
+pub fn notice_from_wire(params: &Value) -> Option<String> {
+    params["_meta"]["orc"]["notice"]
+        .as_str()
+        .filter(|notice| !notice.trim().is_empty())
+        .map(str::to_string)
+}
+
 /// The agent asks before running a tool. Answer with [`PermissionRequest::respond`];
 /// dropping it answers "cancelled".
 #[derive(Debug)]
@@ -571,6 +588,8 @@ pub struct PermissionRequest {
     pub questions: Option<Value>,
     /// See [`tool_from_wire`].
     pub tool: Option<String>,
+    /// See [`notice_from_wire`].
+    pub notice: Option<String>,
     pub(crate) responder: oneshot::Sender<PermissionOutcome>,
 }
 
@@ -589,6 +608,7 @@ impl PermissionRequest {
                 options: self.options,
                 questions: self.questions,
                 tool: self.tool,
+                notice: self.notice,
             },
             PermissionResponder(self.responder),
         )
@@ -602,6 +622,7 @@ pub struct PermissionRequestFacts {
     pub options: Vec<PermissionOption>,
     pub questions: Option<Value>,
     pub tool: Option<String>,
+    pub notice: Option<String>,
 }
 
 /// Answers one permission request. Dropping it answers "cancelled".

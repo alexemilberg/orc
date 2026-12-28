@@ -21,13 +21,14 @@ import type {
 } from "../shared/bridge";
 
 /** What Claude Code offers, roughly (the real list comes from the agent). */
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const CATALOG: Omit<ModelsResponse, "selected"> = {
 	models: [
-		{ id: "default", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks", default: true },
-		{ id: "opus", displayName: "Opus 5.5", default: false },
-		{ id: "sonnet", displayName: "Sonnet 5.5", default: false },
-		{ id: "fable", displayName: "Fable 5.2", default: false },
-		{ id: "haiku", displayName: "Haiku 5.5", default: false },
+		{ id: "default", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks", default: true, efforts: EFFORTS },
+		{ id: "opus", displayName: "Opus 5.5", default: false, efforts: EFFORTS },
+		{ id: "sonnet", displayName: "Sonnet 5.5", default: false, efforts: EFFORTS },
+		{ id: "fable", displayName: "Fable 5.2", default: false, efforts: EFFORTS },
+		{ id: "haiku", displayName: "Haiku 5.5", default: false, efforts: [] },
 	],
 	permissionModes: [
 		{ approvalMode: "auto", planMode: false, name: "Auto", description: "Approves routine actions and asks about risky ones" },
@@ -233,13 +234,14 @@ export function createPreviewChats(emit: Emit) {
 				return ok(200, { sessions: list });
 			}
 			if (parts.length === 1 && req.method === "POST") {
-				const body = req.body as { projectId?: string; kind?: string; prompt?: string; model?: string; permissionMode?: string; planMode?: boolean; files?: string[] };
+				const body = req.body as { projectId?: string; kind?: string; prompt?: string; model?: string; effort?: string; permissionMode?: string; planMode?: boolean; files?: string[] };
 				// A plain chat: no project, a folder of its own, as the daemon makes it.
 				const plain = body.kind === "chat";
 				const projectId = plain ? "" : (body.projectId ?? "");
 				const id = plain ? `chat-${chats.size + 1}` : `${projectId.slice(0, 12)}-${chats.size + 2}`;
 				const settings: TurnSettings = {};
 				if (body.model) settings.model = body.model;
+				if (body.effort) settings.reasoningEffort = body.effort;
 				if (body.permissionMode || body.planMode) settings.approvalMode = body.permissionMode ?? "default";
 				if (body.planMode) settings.planMode = true;
 				const conv: ConversationSnapshot = { conversationId: id, sessionId: id, controller: "ready", title: "", latestSequence: 0, turns: [], messages: [], activities: [], settings, usage: null };
@@ -335,6 +337,9 @@ export function createPreviewChats(emit: Emit) {
 				const change = (req.body ?? {}) as TurnSettings;
 				const next: TurnSettings = { ...chat.conv.settings };
 				if (change.model) next.model = change.model;
+				if (change.reasoningEffort === "default") delete next.reasoningEffort;
+				else if (change.reasoningEffort) next.reasoningEffort = change.reasoningEffort;
+				if (CATALOG.models.find((m) => m.id === next.model)?.efforts?.length === 0) delete next.reasoningEffort;
 				// Naming an approval mode leaves plan mode, as in the daemon.
 				if (change.approvalMode !== undefined || change.planMode !== undefined) {
 					next.approvalMode = change.approvalMode ?? "default";

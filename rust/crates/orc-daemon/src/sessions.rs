@@ -134,6 +134,9 @@ pub struct SpawnInput {
     /// The model to start with (as the agent names it); the agent's default otherwise.
     #[serde(default)]
     pub model: Option<String>,
+    /// The model's effort level to start with; its default otherwise.
+    #[serde(default)]
+    pub effort: Option<String>,
     /// Go's approval mode to start with: `default`, `accept-edits`, `auto`
     /// or `bypass-permissions`.
     #[serde(default)]
@@ -667,9 +670,11 @@ impl Sessions {
             harness,
             &SettingsInput {
                 model: input.model,
+                reasoning_effort: input.effort,
                 approval_mode: input.permission_mode,
                 plan_mode: input.plan_mode,
             },
+            "",
             "",
             &self.agent_catalog(harness.id()).await?,
         )?;
@@ -740,6 +745,7 @@ impl Sessions {
                     done_at: None,
                     ends_at: None,
                     model: wanted.model.unwrap_or_default(),
+                    effort: wanted.effort.unwrap_or_default(),
                     permission_mode: wanted.mode.unwrap_or_default(),
                     config_options: String::new(),
                     commands: String::new(),
@@ -790,7 +796,7 @@ impl Sessions {
     }
 
     /// A plain chat: no project and no worktree. Its agent runs in an empty
-    /// folder of its own with the chat profile (web search and fetch only,
+    /// folder of its own with the chat profile (the web and attached files only,
     /// a chat system prompt), and starts at once.
     async fn create_chat(&self, input: SpawnInput) -> Result<(Value, usize), ApiError> {
         let harness = match input
@@ -806,7 +812,7 @@ impl Sessions {
             return Err(ApiError::bad_request(
                 "HARNESS_NOT_SUPPORTED",
                 format!(
-                    "Plain chats run on Claude Code for now, not {}.",
+                    "Plain chats run on Claude Code or Codex, not {}.",
                     harness.id()
                 ),
             ));
@@ -831,7 +837,9 @@ impl Sessions {
         let prompt = input.prompt.filter(|p| !p.trim().is_empty());
         // No permission or plan mode: a chat's tools only read the web, and
         // the driver allows them up front.
-        let model = self.offered_model(harness, input.model).await?;
+        let (model, effort) = self
+            .offered_model(harness, input.model, input.effort)
+            .await?;
         let mut first = first_message(&prompt, images, files);
         if let Some((_, message)) = &mut first {
             message.context = Some(sent::note(
@@ -848,6 +856,7 @@ impl Sessions {
                     display_name,
                     harness,
                     model,
+                    effort,
                     instructions: String::new(),
                     first,
                 },
@@ -874,6 +883,7 @@ impl Sessions {
             display_name,
             harness,
             model,
+            effort,
             instructions,
             mut first,
         } = new;
@@ -928,6 +938,7 @@ impl Sessions {
                     done_at: None,
                     ends_at: None,
                     model,
+                    effort,
                     permission_mode: String::new(),
                     config_options: String::new(),
                     commands: String::new(),
@@ -1001,21 +1012,26 @@ impl Sessions {
         Ok(session)
     }
 
-    /// The model to start a session without a project with: `model` where
-    /// the agent offers it (its default for an empty one).
+    /// The model and effort to start a session without a project with, where
+    /// the agent offers them (empty: its default).
     pub(crate) async fn offered_model(
         &self,
         harness: Harness,
         model: Option<String>,
-    ) -> Result<String, ApiError> {
+        effort: Option<String>,
+    ) -> Result<(String, String), ApiError> {
         let input = SettingsInput {
             model,
+            reasoning_effort: effort,
             approval_mode: None,
             plan_mode: None,
         };
         let catalog = self.agent_catalog(harness.id()).await?;
-        let wanted = settings::resolve(harness, &input, "", &catalog)?;
-        Ok(wanted.model.unwrap_or_default())
+        let wanted = settings::resolve(harness, &input, "", "", &catalog)?;
+        Ok((
+            wanted.model.unwrap_or_default(),
+            wanted.effort.unwrap_or_default(),
+        ))
     }
 
     /// Prepares a new chat's worktree, then starts its agent with the first
@@ -1823,6 +1839,7 @@ impl Sessions {
             Harness::of_record(&session.harness),
             &catalog,
             &session.model,
+            &session.effort,
             &session.permission_mode,
         ))
     }
@@ -1903,13 +1920,13 @@ impl Sessions {
     pub async fn agent_models(&self, agent: &str) -> Result<Value, ApiError> {
         let harness = Harness::parse(agent).ok_or_else(|| unknown_harness(agent, true))?;
         let catalog = self.agent_catalog(agent).await?;
-        let mut view = settings::models_view(harness, &catalog, "", "");
+        let mut view = settings::models_view(harness, &catalog, "", "", "");
         view["agentId"] = json!(agent);
         Ok(view)
     }
 
-    /// `PATCH .../conversation/settings`: changes the chat's model and/or
-    /// permission mode. A running agent gets them now; otherwise they are
+    /// `PATCH .../conversation/settings`: changes the chat's model, effort
+    /// and/or permission mode. A running agent gets them now; otherwise they are
     /// stored and given to the agent when it next starts. A mode that
     /// launches the agent differently (Cursor's and Grok's auto and bypass)
     /// restarts a running agent, which reopens the conversation.
@@ -1933,11 +1950,12 @@ impl Sessions {
         } else {
             session.permission_mode.clone()
         };
-        let change = settings::resolve(harness, &input, &current_mode, &catalog)?;
+        let change = settings::resolve(harness, &input, &session.model, &current_mode, &catalog)?;
         if change.is_empty() {
             return Ok(settings::selected_view(
                 harness,
                 &session.model,
+                &session.effort,
                 &session.permission_mode,
             ));
         }
@@ -1971,6 +1989,10 @@ impl Sessions {
             }
             None => false,
         };
+        let effort = change.effort.clone().or_else(|| {
+            let new = change.model.as_deref()?;
+            settings::effort_after_model(&catalog, &session.effort, &session.model, new)
+        });
         let sid = id.to_string();
         let (session, _) = self
             .store
@@ -1981,6 +2003,7 @@ impl Sessions {
                         &sid,
                         &SessionPatch {
                             model: change.model,
+                            effort,
                             permission_mode: change.mode,
                             ..Default::default()
                         },
@@ -1996,6 +2019,7 @@ impl Sessions {
         Ok(settings::selected_view(
             harness,
             &session.model,
+            &session.effort,
             &session.permission_mode,
         ))
     }
@@ -2244,6 +2268,7 @@ pub(crate) struct NewSession {
     pub display_name: Option<String>,
     pub harness: Harness,
     pub model: String,
+    pub effort: String,
     pub instructions: String,
     pub first: Option<(String, Outgoing)>,
 }
@@ -2580,7 +2605,7 @@ pub fn snapshot_view(s: &SessionRecord, conv: &conversation::Conversation, live:
         "turns": turns,
         "messages": messages,
         "activities": activities,
-        "settings": settings::selected_view(Harness::of_record(&s.harness), &s.model, &s.permission_mode),
+        "settings": settings::selected_view(Harness::of_record(&s.harness), &s.model, &s.effort, &s.permission_mode),
         "usage": usage_view(s),
     })
 }
@@ -2903,6 +2928,7 @@ mod tests {
             done_at: None,
             ends_at: None,
             model: String::new(),
+            effort: String::new(),
             permission_mode: String::new(),
             config_options: String::new(),
             commands: String::new(),
