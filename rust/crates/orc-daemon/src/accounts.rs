@@ -42,6 +42,9 @@ const REFRESH_FLOOR: Duration = Duration::from_secs(10);
 /// How long a CLI may take to answer.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Codex's: Claude Code's limits wait for it, so it gets much less.
+const CODEX_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+
 const REQUEST_ID: &str = "orcd-usage";
 
 /// Told while Claude Code's stored login waits for its own renewal.
@@ -369,6 +372,7 @@ fn start_cli(
 async fn ask_cli<T>(
     mut child: Box<dyn ChildWrapper>,
     name: &str,
+    timeout: Duration,
     requests: &[Value],
     pick: impl Fn(Value) -> Option<Result<T, String>>,
 ) -> Result<T, String> {
@@ -391,7 +395,7 @@ async fn ask_cli<T>(
         }
         Err(format!("{name} ended without reporting its limits."))
     };
-    let result = tokio::time::timeout(PROBE_TIMEOUT, answer)
+    let result = tokio::time::timeout(timeout, answer)
         .await
         .unwrap_or_else(|_| Err(format!("{name} took too long to report its limits.")));
     drop(stdin);
@@ -415,7 +419,7 @@ async fn probe(claude: &Path, config_dir: Option<&Path>) -> Result<WireUsage, St
         "request_id": REQUEST_ID,
         "request": { "subtype": "get_usage", "skip_behaviors": true },
     });
-    ask_cli(child, "Claude Code", &[request], |msg| {
+    ask_cli(child, "Claude Code", PROBE_TIMEOUT, &[request], |msg| {
         let response = &msg["response"];
         if msg["type"] != "control_response" || response["request_id"] != REQUEST_ID {
             return None;
@@ -447,7 +451,7 @@ async fn probe_codex(codex: &Path) -> Result<Option<Value>, String> {
         json!({ "id": 1, "method": "account/read", "params": {} }),
         json!({ "id": 2, "method": "account/rateLimits/read", "params": {} }),
     ];
-    ask_cli(child, "Codex", &requests, |msg| {
+    ask_cli(child, "Codex", CODEX_PROBE_TIMEOUT, &requests, |msg| {
         if msg.get("method").is_some() {
             return None;
         }

@@ -306,6 +306,33 @@ impl Fake {
                 );
                 self.say(&format!("decision: {decision}"));
             }
+            "access" => {
+                let Some(answer) = self.ask(
+                    "item/permissions/requestApproval",
+                    json!({
+                        "itemId": "more", "reason": "To publish it",
+                        "permissions": { "network": { "enabled": true }, "fileSystem": { "read": null, "write": ["/srv"] } },
+                    }),
+                ) else {
+                    return "interrupted";
+                };
+                self.say(&format!("granted: {}", answer["permissions"]));
+            }
+            // Asks midway, so a test can do something before the plan comes.
+            "plan slowly" if planning => {
+                self.say("Looking");
+                let request = json!({ "itemId": "look", "command": "ls", "cwd": "/repo" });
+                if self
+                    .ask("item/commandExecution/requestApproval", request)
+                    .is_none()
+                {
+                    return "interrupted";
+                }
+                self.item(
+                    "completed",
+                    json!({ "type": "plan", "id": "plan-item", "text": "1. Do it" }),
+                );
+            }
             "ask" if planning => {
                 let question = |id: &str, text: &str, options: Value| {
                     json!({

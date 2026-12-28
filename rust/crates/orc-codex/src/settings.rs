@@ -64,10 +64,26 @@ impl Model {
             .collect()
     }
 
+    /// One the user configured, or one no longer listed.
+    fn unlisted(id: &str) -> Self {
+        Self {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            efforts: Vec::new(),
+            default_effort: None,
+            default: false,
+        }
+    }
+
     /// Applies the model and effort the user's own configuration
-    /// (`config/read`) starts with, which go before Codex's defaults.
-    pub fn configured(models: &mut [Self], config: &Value) {
-        if let Some(model) = config["model"].as_str() {
+    /// (`config/read`) starts with, which go before Codex's defaults. A model
+    /// Codex does not list is added, as new conversations start with it.
+    pub fn configured(models: &mut Vec<Self>, config: &Value) {
+        if let Some(model) = config["model"].as_str().filter(|m| !m.is_empty()) {
+            if !models.iter().any(|m| m.id == model) {
+                models.push(Self::unlisted(model));
+            }
             for m in models.iter_mut() {
                 m.default = m.id == model;
             }
@@ -101,16 +117,8 @@ impl Settings {
     /// `workspace-write` sandbox.
     pub fn from_thread(opened: &Value, mut models: Vec<Model>, plain: bool) -> Self {
         let model = opened["model"].as_str().unwrap_or("").to_string();
-        // One the user configured, or one no longer listed.
         if !model.is_empty() && !models.iter().any(|m| m.id == model) {
-            models.push(Model {
-                id: model.clone(),
-                name: model.clone(),
-                description: String::new(),
-                efforts: Vec::new(),
-                default_effort: None,
-                default: false,
-            });
+            models.push(Model::unlisted(&model));
         }
         let workspace = match &opened["sandbox"] {
             sandbox if sandbox["type"] == "workspaceWrite" => sandbox.clone(),
@@ -387,6 +395,9 @@ mod tests {
         assert_eq!([mine[0].default, mine[1].default], [false, true]);
         let efforts = [0, 1].map(|i| mine[i].default_effort.clone().unwrap());
         assert_eq!(efforts, ["low", "medium"]);
+        Model::configured(&mut mine, &json!({ "model": "own" }));
+        let defaults: Vec<_> = mine.iter().filter(|m| m.default).map(|m| &m.id).collect();
+        assert_eq!(defaults, ["own"], "added, as it is not listed");
     }
 
     #[test]

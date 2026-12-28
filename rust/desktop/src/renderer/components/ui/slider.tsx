@@ -26,6 +26,8 @@ export function StepSlider({
 	className?: string;
 }) {
 	const last = steps.length - 1;
+	// One step has nowhere to go.
+	const inert = disabled || last < 1;
 	const unset = value === null;
 	const at = value ?? Math.floor(last / 2);
 	// The pointer's part is ours: the primitive commits the step last rendered,
@@ -35,13 +37,13 @@ export function StepSlider({
 	return (
 		<SliderPrimitive.Root
 			min={0}
-			// One step has nowhere to go, but still needs a track to sit on.
+			// One step still needs a track to sit on.
 			max={Math.max(last, 1)}
 			step={1}
 			value={[at]}
-			disabled={disabled || last < 1}
+			disabled={inert}
 			onPointerDownCapture={() => {
-				pointer.current = { down: true, step: null };
+				pointer.current = { down: !inert, step: null };
 			}}
 			onKeyDownCapture={() => {
 				pointer.current = { down: false, step: null };
@@ -55,7 +57,8 @@ export function StepSlider({
 				if (!pointer.current.down) onCommit(step);
 			}}
 			onPointerUp={() => {
-				const { step } = pointer.current;
+				const { down, step } = pointer.current;
+				if (inert || !down) return;
 				if (step !== null || unset) onCommit(step ?? at);
 			}}
 			className={cn("relative flex h-6 w-full touch-none items-center select-none data-disabled:opacity-50", className)}
@@ -75,7 +78,7 @@ export function StepSlider({
 				aria-label={label}
 				aria-valuetext={unset ? "Default" : steps[at]}
 				onKeyDown={(e) => {
-					if (unset && (e.key === "Enter" || e.key === " ")) {
+					if (!inert && unset && (e.key === "Enter" || e.key === " ")) {
 						e.preventDefault();
 						onCommit(at);
 					}

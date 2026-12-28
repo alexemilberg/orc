@@ -2479,13 +2479,31 @@ async fn codex_chats_run_plan_and_resume() {
         json!({ "model": "fake-small", "reasoningEffort": "medium", "approvalMode": "default" })
     );
 
+    // The user sees what more access they would give.
+    send(&d, &sid, "access").await;
+    let conv = wait_for(&d, &sid, "the request for access", |c| {
+        activities(c, "approval")
+            .iter()
+            .any(|a| a["status"] == "pending")
+    })
+    .await;
+    let approvals = activities(&conv, "approval");
+    let asked = approvals.iter().find(|a| a["status"] == "pending").unwrap();
+    assert_eq!(
+        asked["detail"]["preview"],
+        "To publish it\n\nUse the network\nWrite in /srv"
+    );
+    resolve_first_pending(&d, &sid, "reject").await;
+    let conv = wait_for(&d, &sid, "the refused access", |c| all_done(c, 6)).await;
+    assert_eq!(last(&conv), "granted: {}");
+
     // Codex dies: the turn fails, and the next message goes on.
     send(&d, &sid, "crash").await;
     let conv = wait_for(&d, &sid, "the crash", |c| {
-        c["turns"][5]["state"] == "failed"
+        c["turns"][6]["state"] == "failed"
     })
     .await;
-    assert_eq!(conv["turns"][5]["state"], "failed", "{conv:#}");
+    assert_eq!(conv["turns"][6]["state"], "failed", "{conv:#}");
     assert_eq!(send(&d, &sid, "settings").await, StatusCode::ACCEPTED);
     let settings = "settings: readOnly on-request user fake-small medium";
     wait_for(&d, &sid, "the turn after the crash", |c| {

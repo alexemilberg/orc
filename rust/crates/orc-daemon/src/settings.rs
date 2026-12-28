@@ -590,6 +590,28 @@ fn resolve_effort(
     Ok(Some(wanted.to_string()))
 }
 
+/// The effort to store for a chat whose agent is not running when its model
+/// goes from `old` to `new`: as our drivers do on a running one, only an
+/// effort that was picked and that the new model has is kept. `Some("")`:
+/// back to the new model's own.
+pub fn effort_after_model(
+    catalog: &[ConfigOption],
+    effort: &str,
+    old: &str,
+    new: &str,
+) -> Option<String> {
+    let model =
+        |id: &str| find(catalog, "model").and_then(|o| o.choices().iter().find(|c| c.value == id));
+    if effort.is_empty() || old == new {
+        return None;
+    }
+    let picked = effort != "default" && model(old).and_then(default_effort) != Some(effort);
+    let has = model(new)
+        .and_then(|m| efforts(catalog, m))
+        .is_none_or(|levels| levels.iter().any(|l| l == effort));
+    (!picked || !has).then(String::new)
+}
+
 pub fn effort_not_offered(effort: &str) -> ApiError {
     ApiError::bad_request(
         "EFFORT_NOT_OFFERED",
@@ -767,6 +789,23 @@ mod tests {
         assert_eq!(v["models"][0]["efforts"], json!(["low"]));
         assert_eq!(v["selected"].get("reasoningEffort"), None);
         assert_eq!(pick(C, &old, "big", None, "default").unwrap(), "default");
+    }
+
+    #[test]
+    fn a_sleeping_chats_new_model_brings_its_own_effort() {
+        let choice = |id: &str, default: &str, efforts: &[&str]| json!({ "value": id, "name": id, "_meta": { "orc": { "efforts": efforts, "defaultEffort": default } } });
+        let catalog = parse_config_options(&json!({ "configOptions": [
+            { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
+              "options": [choice("a", "low", &["low", "high"]), choice("b", "medium", &["low", "medium", "high"]),
+                          choice("c", "low", &["low"])] },
+        ] }));
+        let after = |effort, new| effort_after_model(&catalog, effort, "a", new);
+        let own = Some(String::new());
+        assert_eq!(after("low", "b"), own, "a's default was never picked");
+        assert_eq!(after("high", "b"), None, "picked, and b has it");
+        assert_eq!(after("high", "c"), own, "c does not");
+        assert_eq!(after("low", "a"), None, "no new model");
+        assert_eq!(after("", "b"), None);
     }
 
     fn input(model: Option<&str>, approval: Option<&str>, plan: Option<bool>) -> SettingsInput {

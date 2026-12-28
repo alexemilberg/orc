@@ -93,8 +93,11 @@ struct State {
     converter: Converter,
     turn: Option<Turn>,
     turns: u64,
-    /// The user stopped the running prompt.
-    cancelled: bool,
+    /// Prompts are numbered as they arrive, before they run: a cancel is for
+    /// those that came before it, also one that has not begun.
+    received: u64,
+    running: u64,
+    cancelled_to: u64,
     /// Turns that ended before we knew they were ours.
     finished: HashMap<String, Value>,
     /// The plan the running turn proposed.
@@ -103,6 +106,13 @@ struct State {
     asking: HashMap<String, tokio::task::AbortHandle>,
     /// The skills the user can call as `/name`, and where they are.
     skills: HashMap<String, String>,
+}
+
+impl State {
+    /// The user stopped the running prompt.
+    fn cancelled(&self) -> bool {
+        self.running <= self.cancelled_to
+    }
 }
 
 struct Session {
@@ -119,6 +129,13 @@ struct Session {
     state: Mutex<State>,
     /// One prompt at a time; later ones wait their turn.
     prompting: tokio::sync::Mutex<()>,
+}
+
+/// An approval as the client is asked it.
+struct Approval {
+    call: Value,
+    /// What the user must know beyond the title: why, and any access granted.
+    notice: String,
 }
 
 /// What the user said to an approval.
@@ -212,7 +229,7 @@ impl Session {
 
     /// Notes Codex's id for the running turn.
     fn identify(&self, state: &mut State, id: Option<&str>) {
-        let cancelled = state.cancelled;
+        let cancelled = state.cancelled();
         let Some(turn) = state.turn.as_mut().filter(|t| t.id.is_none()) else {
             return;
         };
@@ -233,7 +250,7 @@ impl Session {
             self.update(update);
         }
         if let Some(turn) = state.turn.take() {
-            let _ = turn.done.send(turn_outcome(&ended, state.cancelled));
+            let _ = turn.done.send(turn_outcome(&ended, state.cancelled()));
         }
     }
 
@@ -253,7 +270,7 @@ impl Session {
     fn cancel(self: &Arc<Self>) {
         let seq = {
             let mut state = self.state();
-            state.cancelled = true;
+            state.cancelled_to = state.received;
             self.interrupt(&state);
             state.turn.as_ref().map(|t| t.seq)
         };
@@ -273,10 +290,18 @@ impl Session {
 
     // ── Prompts ─────────────────────────────────────────────────────────────
 
-    /// `note` is what the app says beside the prompt (when it was sent).
-    async fn prompt(self: &Arc<Self>, blocks: &Value, note: Option<&str>) -> Answer {
+    /// Numbers a prompt that arrived, in the order the client sent it.
+    fn arrived(&self) -> u64 {
+        let mut state = self.state();
+        state.received += 1;
+        state.received
+    }
+
+    /// `number` is the prompt's ([`Self::arrived`]); `note` is what the app
+    /// says beside it (when it was sent).
+    async fn prompt(self: &Arc<Self>, number: u64, blocks: &Value, note: Option<&str>) -> Answer {
         let _one_at_a_time = self.prompting.lock().await;
-        self.state().cancelled = false;
+        self.state().running = number;
         let mut start = self.start_for(blocks);
         loop {
             let answer = self.run_turn(start, note).await?;
@@ -285,11 +310,18 @@ impl Session {
             }
             let plan = {
                 let mut state = self.state();
-                let planning = state.settings.mode == PLAN;
-                state.plan.take().filter(|_| planning)
-            };
-            let Some(plan) = plan else {
-                return Ok(answer);
+                let Some(plan) = state.plan.take() else {
+                    return Ok(answer);
+                };
+                // The user left plan mode meanwhile: there is nothing to
+                // approve, but the plan is what the turn was for.
+                if state.settings.mode != PLAN {
+                    if let Some(update) = state.converter.message(&plan) {
+                        self.update(update);
+                    }
+                    return Ok(answer);
+                }
+                plan
             };
             match self.ask_exit_plan(&plan).await {
                 Verdict::Cancelled => return stop("cancelled"),
@@ -336,7 +368,7 @@ impl Session {
         let (done, ended) = oneshot::channel();
         let mut settings = {
             let mut state = self.state();
-            if state.cancelled {
+            if state.cancelled() {
                 return stop("cancelled");
             }
             state.converter.begin_turn();
@@ -403,12 +435,12 @@ impl Session {
     /// Something Codex asks us; it goes on once we answer.
     fn asked(self: &Arc<Self>, id: Value, method: String, params: Value) {
         // Built now, while the item it is about is still open.
-        let call = self.approval_call(&method, &params);
+        let approval = self.approval(&method, &params);
         let me = self.clone();
         let key = id.to_string();
         let mut state = self.state();
         let task = tokio::spawn(async move {
-            let answer = me.answer(&method, &params, call).await;
+            let answer = me.answer(&method, &params, approval).await;
             // Also waits until the task is listed below.
             me.state().asking.remove(&id.to_string());
             me.codex.peer.reply(id, answer);
@@ -416,7 +448,7 @@ impl Session {
         state.asking.insert(key, task.abort_handle());
     }
 
-    async fn answer(&self, method: &str, params: &Value, call: Value) -> Answer {
+    async fn answer(&self, method: &str, params: &Value, approval: Approval) -> Answer {
         match method {
             "item/tool/call" if self.plain && params["tool"] == chat::READ_TOOL => {
                 let (arguments, files) = (params["arguments"].clone(), self.files_dir.clone());
@@ -432,7 +464,7 @@ impl Session {
             "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
                 let decisions = params["availableDecisions"].as_array();
                 let always = decisions.is_none_or(|d| d.iter().any(|d| d == "acceptForSession"));
-                let decision = match self.ask(call, always).await {
+                let decision = match self.ask(approval, always).await {
                     Verdict::Once => "accept",
                     Verdict::Always => "acceptForSession",
                     Verdict::Refused => "decline",
@@ -441,7 +473,7 @@ impl Session {
                 Ok(json!({ "decision": decision }))
             }
             "item/permissions/requestApproval" => {
-                let verdict = self.ask(call, true).await;
+                let verdict = self.ask(approval, true).await;
                 let granted = match verdict {
                     // Only what was asked for; the reply leaves out the rest.
                     Verdict::Once | Verdict::Always => params["permissions"]
@@ -474,7 +506,7 @@ impl Session {
                 let verdict = if self.has_orc && params["serverName"] == ORC_SERVER {
                     Verdict::Once
                 } else {
-                    self.ask(call, always).await
+                    self.ask(approval, always).await
                 };
                 Ok(match verdict {
                     Verdict::Once => json!({ "action": "accept", "content": {}, "_meta": null }),
@@ -489,7 +521,7 @@ impl Session {
                     }
                 })
             }
-            "item/tool/requestUserInput" => self.ask_questions(params, call).await,
+            "item/tool/requestUserInput" => self.ask_questions(params, approval.call).await,
             other => Err(RpcError::new(
                 METHOD_NOT_FOUND,
                 format!("Method not found: {other}"),
@@ -497,8 +529,8 @@ impl Session {
         }
     }
 
-    /// The tool call an approval request shows.
-    fn approval_call(&self, method: &str, params: &Value) -> Value {
+    /// What an approval request shows.
+    fn approval(&self, method: &str, params: &Value) -> Approval {
         let item = params["itemId"].as_str().unwrap_or("");
         let known = self.state().converter.open_call(item).cloned();
         let minimal = |title: &str, kind: &str| {
@@ -551,16 +583,17 @@ impl Session {
             }
         };
         notes.retain(|n| !n.is_empty());
-        if !notes.is_empty() {
-            let mut content = vec![text_content(notes.join("\n\n"))];
+        let notice = notes.join("\n\n");
+        if !notice.is_empty() {
+            let mut content = vec![text_content(notice.as_str())];
             content.extend(call["content"].as_array().cloned().unwrap_or_default());
             call["content"] = Value::Array(content);
         }
-        call
+        Approval { call, notice }
     }
 
     /// Asks the user about a tool call.
-    async fn ask(&self, call: Value, always: bool) -> Verdict {
+    async fn ask(&self, approval: Approval, always: bool) -> Verdict {
         // Switched to during the turn: Codex itself only asks less from the next.
         if self.state().settings.mode == BYPASS {
             return Verdict::Once;
@@ -571,7 +604,11 @@ impl Session {
         if always {
             options.push(json!({ "kind": "allow_always", "name": "Allow for this session", "optionId": ALLOW_ALWAYS }));
         }
-        let outcome = self.request_permission(call, options, Value::Null).await;
+        let meta = match approval.notice.as_str() {
+            "" => Value::Null,
+            notice => json!({ "orc": { "notice": notice } }),
+        };
+        let outcome = self.request_permission(approval.call, options, meta).await;
         match outcome["optionId"].as_str() {
             Some(ALLOW) => Verdict::Once,
             Some(ALLOW_ALWAYS) if always => Verdict::Always,
@@ -774,6 +811,16 @@ fn access(permissions: &Value) -> String {
     if permissions["network"]["enabled"] == true {
         lines.push("Use the network".to_string());
     }
+    // What we have no words for is shown as it is, never left out.
+    let more = |of: &Value, known: &[&str], what: &str| -> Vec<String> {
+        let fields = of.as_object().into_iter().flatten();
+        fields
+            .filter(|(k, v)| !v.is_null() && !known.contains(&k.as_str()))
+            .map(|(k, v)| format!("{what}{k}: {v}"))
+            .collect()
+    };
+    lines.extend(more(permissions, &["network", "fileSystem"], ""));
+    lines.extend(more(&permissions["network"], &["enabled"], "Network "));
     let files = &permissions["fileSystem"];
     for (key, verb) in [("read", "Read"), ("write", "Write in")] {
         let paths = files[key].as_array().into_iter().flatten();
@@ -783,7 +830,7 @@ fn access(permissions: &Value) -> String {
                 .map(|p| format!("{verb} {p}")),
         );
     }
-    // Rules without a plain path are shown as they are, never left out.
+    lines.extend(more(files, &["read", "write", "entries"], "Files "));
     for entry in files["entries"].as_array().into_iter().flatten() {
         lines.push(format!("Files: {entry}"));
     }
@@ -905,7 +952,9 @@ impl Agent {
                 converter: Converter::new(cwd.clone()),
                 turn: None,
                 turns: 0,
-                cancelled: false,
+                received: 0,
+                running: 0,
+                cancelled_to: 0,
                 finished: HashMap::new(),
                 plan: None,
                 asking: HashMap::new(),
@@ -931,7 +980,8 @@ impl Agent {
         Ok(session)
     }
 
-    async fn handle(&self, method: &str, params: &Value) -> Answer {
+    /// `number` is a prompt's, given as it arrived.
+    async fn handle(&self, method: &str, params: &Value, number: Option<u64>) -> Answer {
         match method {
             "initialize" => Ok(json!({
                 "protocolVersion": PROTOCOL_VERSION,
@@ -979,7 +1029,9 @@ impl Agent {
             }
             "session/prompt" => {
                 let note = params["_meta"]["orc"]["context"].as_str();
-                self.session(params)?.prompt(&params["prompt"], note).await
+                let session = self.session(params)?;
+                let number = number.unwrap_or_else(|| session.arrived());
+                session.prompt(number, &params["prompt"], note).await
             }
             other => Err(RpcError::new(
                 METHOD_NOT_FOUND,
@@ -1105,8 +1157,12 @@ where
         match client.receive(&line) {
             Some(Incoming::Request { id, method, params }) => {
                 let agent = agent.clone();
+                // Here, so that a cancel right behind it is not overtaken.
+                let number = (method == "session/prompt")
+                    .then(|| agent.session(&params).ok().map(|s| s.arrived()))
+                    .flatten();
                 tokio::spawn(async move {
-                    let answer = agent.handle(&method, &params).await;
+                    let answer = agent.handle(&method, &params, number).await;
                     // A session's commands follow the answer that opened it.
                     let opened = match (&answer, method.as_str()) {
                         (Ok(result), "session/new") => agent.session(result).ok(),
@@ -1183,5 +1239,7 @@ mod tests {
             access(&asked),
             "Use the network\nWrite in /etc\nFiles: {\"access\":\"write\"}"
         );
+        let new = json!({ "network": { "enabled": null, "ports": [22] }, "camera": true });
+        assert_eq!(access(&new), "camera: true\nNetwork ports: [22]");
     }
 }

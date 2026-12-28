@@ -228,6 +228,7 @@ async fn approvals_reach_the_client_and_go_back() {
         assert_eq!(call["title"], "sh -c 'make'", "the whole command");
         assert_eq!(call["kind"], "execute");
         assert_eq!(call["content"][0]["content"]["text"], "It writes files");
+        assert_eq!(asked["params"]["_meta"]["orc"]["notice"], "It writes files");
         let text = a.choose(&asked, option, Value::Null, id).await;
         assert_eq!(text, format!("decision: {decision}"));
         assert_eq!(a.updates_of("tool_call_update")[0]["status"], status);
@@ -289,6 +290,14 @@ async fn plan_mode_asks_questions_and_hands_over() {
     );
     let mode = a.updates_of("current_mode_update")[0];
     assert_eq!(mode["currentModeId"], "accept-edits");
+
+    // The user left plan mode before the plan came: shown, with nothing to approve.
+    a.set("mode", "plan").await;
+    let id = a.prompt("plan slowly").await;
+    let asked = a.next(id).await;
+    a.set("mode", "default").await;
+    let text = a.choose(&asked, "allow", Value::Null, id).await;
+    assert_eq!(text, "Looking\n\n1. Do it");
     a.stop().await;
 }
 
@@ -337,6 +346,16 @@ async fn turns_can_be_stopped_and_can_fail() {
     let id = a.prompt("wait").await;
     a.send(cancel.clone()).await;
     assert_eq!(a.next(id).await["result"]["stopReason"], "cancelled");
+    // In one go, so the cancel may be read before the prompt has begun.
+    for id in 1000..1030 {
+        let params =
+            json!({ "sessionId": a.session, "prompt": [{ "type": "text", "text": "wait" }] });
+        let prompt =
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": params });
+        let both = format!("{prompt}\n{cancel}\n");
+        a.stdin.write_all(both.as_bytes()).await.unwrap();
+        assert_eq!(a.next(id).await["result"]["stopReason"], "cancelled");
+    }
     let id = a.prompt("run").await;
     let asked = a.next(id).await;
     assert_eq!(asked["method"], "session/request_permission");

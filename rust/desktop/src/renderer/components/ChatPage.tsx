@@ -749,7 +749,7 @@ function PermissionItem({ activity, sessionId }: { activity: ConversationActivit
 				</span>
 			</div>
 			{activity.detail?.preview ? (
-				<div tabIndex={0} role="region" aria-label="What it would send" className="ml-5.5 max-h-60 overflow-y-auto rounded-md bg-interactive-active px-3 py-2 text-control break-words whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring">
+				<div tabIndex={0} role="region" aria-label="Details of the request" className="ml-5.5 max-h-60 overflow-y-auto rounded-md bg-interactive-active px-3 py-2 text-control break-words whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring">
 					{activity.detail.preview}
 				</div>
 			) : null}

@@ -567,6 +567,16 @@ pub fn tool_from_wire(params: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// What the user must know before allowing it, beyond the title: why it is
+/// asked, and any access it grants (orc's extension: the request's
+/// `_meta.orc.notice`).
+pub fn notice_from_wire(params: &Value) -> Option<String> {
+    params["_meta"]["orc"]["notice"]
+        .as_str()
+        .filter(|notice| !notice.trim().is_empty())
+        .map(str::to_string)
+}
+
 /// The agent asks before running a tool. Answer with [`PermissionRequest::respond`];
 /// dropping it answers "cancelled".
 #[derive(Debug)]
@@ -578,6 +588,8 @@ pub struct PermissionRequest {
     pub questions: Option<Value>,
     /// See [`tool_from_wire`].
     pub tool: Option<String>,
+    /// See [`notice_from_wire`].
+    pub notice: Option<String>,
     pub(crate) responder: oneshot::Sender<PermissionOutcome>,
 }
 
@@ -596,6 +608,7 @@ impl PermissionRequest {
                 options: self.options,
                 questions: self.questions,
                 tool: self.tool,
+                notice: self.notice,
             },
             PermissionResponder(self.responder),
         )
@@ -609,6 +622,7 @@ pub struct PermissionRequestFacts {
     pub options: Vec<PermissionOption>,
     pub questions: Option<Value>,
     pub tool: Option<String>,
+    pub notice: Option<String>,
 }
 
 /// Answers one permission request. Dropping it answers "cancelled".

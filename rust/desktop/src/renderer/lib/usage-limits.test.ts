@@ -121,6 +121,13 @@ describe("usageGroups", () => {
 		expect(usageGroups([account({ signedIn: false }), codex()], null).map((g) => g.provider)).toEqual(["codex"]);
 	});
 
+	it("keeps one that could not be read, and says so", () => {
+		const failed = account({ signedIn: false, problem: "timed out", problemKind: "unavailable" });
+		expect(usageGroups([failed, codex()], null)).toMatchObject([{ name: "Claude", view: { text: "Limits unavailable", detail: "timed out" } }, { name: "Codex Plus" }]);
+		const missing = account({ signedIn: false, problem: "not found", problemKind: "cli_missing" });
+		expect(usageGroups([missing, codex()], null)[0].view).toMatchObject({ text: "Claude Code is not installed" });
+	});
+
 	it("falls back to Claude's message when nobody is signed in", () => {
 		expect(usageGroups([account({ signedIn: false }), codex({ signedIn: false })], null)).toMatchObject([{ name: "Claude", view: { text: "Sign in to Claude Code to see limits" } }]);
 		expect(usageGroups(null, null)).toMatchObject([{ view: { kind: "loading" } }]);

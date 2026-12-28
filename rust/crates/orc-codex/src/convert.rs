@@ -18,12 +18,14 @@ pub struct Converter {
     open: HashMap<String, Value>,
     /// Items whose text arrived as deltas.
     streamed: HashSet<String>,
-    /// The message or thought (and its part) the last chunk belonged to, until
-    /// something else is shown.
-    last_text: Option<(String, i64)>,
-    delivered_text: bool,
-    /// A review's findings, shown at the end if no message carried them.
-    review: Option<String>,
+    /// The kind, item and part the last chunk belonged to, until something
+    /// else is shown.
+    last_text: Option<(String, String, i64)>,
+    /// The turn's messages, one after the other.
+    said: String,
+    /// A review's findings, shown at the end if no message carried them, and
+    /// how much had been said when they came.
+    review: Option<(String, usize)>,
     compacting: bool,
 }
 
@@ -45,7 +47,7 @@ impl Converter {
             open: HashMap::new(),
             streamed: HashSet::new(),
             last_text: None,
-            delivered_text: false,
+            said: String::new(),
             review: None,
             compacting: false,
         }
@@ -55,7 +57,7 @@ impl Converter {
         self.open.clear();
         self.streamed.clear();
         self.last_text = None;
-        self.delivered_text = false;
+        self.said.clear();
         self.review = None;
     }
 
@@ -68,12 +70,20 @@ impl Converter {
                 "error": { "message": "The conversation was not compacted." },
             })));
         }
-        if let Some(review) = self.review.take()
-            && !self.delivered_text
+        // Codex repeats the findings as a message after them, not always.
+        if let Some((review, before)) = self.review.take()
+            && self.said[before..].trim().is_empty()
+            && !self.said.contains(review.trim())
         {
-            updates.push(chunk(MESSAGE, &review));
+            updates.push(self.text_chunk(MESSAGE, "review", 0, &review));
         }
         updates
+    }
+
+    /// An item's text as a message of its own.
+    pub fn message(&mut self, item: &Value) -> Option<Value> {
+        let text = item["text"].as_str().filter(|t| !t.trim().is_empty())?;
+        Some(self.text_chunk(MESSAGE, id(item), 0, text))
     }
 
     /// The tool call of the item an approval is about, if it was reported.
@@ -118,11 +128,12 @@ impl Converter {
 
     /// A chunk, set apart from another message's text right before it.
     fn text_chunk(&mut self, kind: &str, item: &str, part: i64, text: &str) -> Value {
-        let source = (item.to_string(), part);
-        let apart = self.last_text.as_ref().is_some_and(|last| *last != source);
-        self.last_text = Some(source);
+        let source = (kind.to_string(), item.to_string(), part);
+        // The client keeps thoughts and messages apart by itself.
+        let last = self.last_text.replace(source.clone());
+        let apart = last.is_some_and(|last| last.0 == kind && last != source);
         if kind == MESSAGE {
-            self.delivered_text = true;
+            self.said.push_str(text);
         }
         if apart {
             chunk(kind, &format!("\n\n{text}"))
@@ -134,8 +145,6 @@ impl Converter {
     fn started(&mut self, item: &Value) -> Vec<Value> {
         if item["type"] == "contextCompaction" {
             self.compacting = true;
-            // Shown instead of reply text.
-            self.delivered_text = true;
             return vec![compaction(json!({ "status": "started" }))];
         }
         let Some(call) = self.tool_call(item) else {
@@ -174,7 +183,7 @@ impl Converter {
                 self.review = item["review"]
                     .as_str()
                     .filter(|r| !r.trim().is_empty())
-                    .map(str::to_string);
+                    .map(|r| (r.to_string(), self.said.len()));
                 vec![]
             }
             _ => {
@@ -581,6 +590,39 @@ mod tests {
         );
         let texts: Vec<_> = updates.iter().map(|u| &u["content"]["text"]).collect();
         assert_eq!(texts, ["Hel", "lo", "\n\nBye"]);
+    }
+
+    #[test]
+    fn an_answer_after_a_thought_starts_clean() {
+        let mut c = converter();
+        let thought = |part: i64, text: &str| {
+            (
+                "item/reasoning/summaryTextDelta".to_string(),
+                json!({ "itemId": "r1", "summaryIndex": part, "delta": text }),
+            )
+        };
+        let events = vec![thought(0, "Hm"), thought(1, "So"), delta("m1", "Hello")];
+        let updates = run(&mut c, events);
+        let texts: Vec<_> = updates.iter().map(|u| &u["content"]["text"]).collect();
+        assert_eq!(texts, ["Hm", "\n\nSo", "Hello"]);
+    }
+
+    #[test]
+    fn a_review_survives_other_text_and_compaction() {
+        let mut c = converter();
+        let review = json!({ "type": "exitedReviewMode", "id": "r", "review": "One bug" });
+        let compaction = json!({ "type": "contextCompaction", "id": "c" });
+        run(
+            &mut c,
+            vec![
+                delta("m", "I'll look"),
+                item("item/started", compaction.clone()),
+                item("item/completed", compaction),
+                item("item/completed", review),
+            ],
+        );
+        let shown = c.end_turn();
+        assert_eq!(shown[0]["content"]["text"], "\n\nOne bug");
     }
 
     #[test]

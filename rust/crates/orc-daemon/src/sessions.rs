@@ -1989,6 +1989,10 @@ impl Sessions {
             }
             None => false,
         };
+        let effort = change.effort.clone().or_else(|| {
+            let new = change.model.as_deref()?;
+            settings::effort_after_model(&catalog, &session.effort, &session.model, new)
+        });
         let sid = id.to_string();
         let (session, _) = self
             .store
@@ -1999,7 +2003,7 @@ impl Sessions {
                         &sid,
                         &SessionPatch {
                             model: change.model,
-                            effort: change.effort,
+                            effort,
                             permission_mode: change.mode,
                             ..Default::default()
                         },

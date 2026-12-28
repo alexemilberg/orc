@@ -1522,6 +1522,9 @@ impl Actor {
         if let Some(questions) = &facts.questions {
             detail["questions"] = questions.clone();
         }
+        if let Some(notice) = &facts.notice {
+            detail["preview"] = json!(notice);
+        }
         // The user judges by what it does, not by the tool's name.
         let input = facts.tool_call.raw_input.as_ref().unwrap_or(&Value::Null);
         let described = facts

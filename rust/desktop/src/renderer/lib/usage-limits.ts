@@ -73,6 +73,8 @@ export function usageView(account: AgentAccount | null | undefined, failed: stri
 		return { kind: "limits", windows: ordered(windows), plan: planLabel(account.plan), stale: account.problem || undefined };
 	}
 	if (account.problemKind === "cli_missing") return { kind: "message", text: "Claude Code is not installed", detail: account.problem };
+	// Before the login: a first reading that failed cannot tell whether there is one.
+	if (account.problemKind === "unavailable") return { kind: "message", text: "Limits unavailable", detail: account.problem };
 	if (!account.signedIn) return { kind: "message", text: "Sign in to Claude Code to see limits", detail: account.problem };
 	if (account.problem) return { kind: "message", text: "Limits unavailable", detail: account.problem };
 	return { kind: "message", text: "No usage limits on this plan" };
@@ -89,12 +91,13 @@ export interface UsageGroup {
 const PROVIDERS: Record<AgentAccount["provider"], string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
 
 /**
- * The agents to show: those signed in, in the daemon's order. With none,
+ * The agents to show: those signed in, and those whose login could not be
+ * read (that is a problem to tell), in the daemon's order. With none,
  * Claude alone, whose view then says what is missing.
  */
 export function usageGroups(accounts: readonly AgentAccount[] | null, failed: string | null): UsageGroup[] {
-	const signedIn = accounts?.filter((a) => a.signedIn) ?? [];
-	const shown = signedIn.length > 0 ? signedIn : [accounts?.find((a) => a.provider === "claude")];
+	const known = accounts?.filter((a) => a.signedIn || a.problemKind === "unavailable" || a.problemKind === "cli_missing") ?? [];
+	const shown = known.length > 0 ? known : [accounts?.find((a) => a.provider === "claude")];
 	return shown.map((account) => {
 		const view = usageView(account, failed);
 		const provider = account?.provider ?? "claude";
