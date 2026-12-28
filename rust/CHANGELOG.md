@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.43.0](https://github.com/alexemilberg/orc/compare/orc-v0.42.0...orc-v0.43.0) (2026-12-28)
+
+
+### Features
+
+* **rust:** run bots on Codex ([396ec36](https://github.com/alexemilberg/orc/commit/396ec3657897e5ac45853207facbf67b1259ac19))
+* **rust:** run bots on Codex ([6cfa803](https://github.com/alexemilberg/orc/commit/6cfa803c5ccd5517e0db90efde97a8e57b8dd6b5))
+
 ## [0.42.0](https://github.com/alexemilberg/orc/compare/orc-v0.41.0...orc-v0.42.0) (2026-12-28)
 
 
