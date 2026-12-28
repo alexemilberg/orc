@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.42.0](https://github.com/alexemilberg/orc/compare/orc-v0.41.0...orc-v0.42.0) (2026-12-28)
+
+
+### Features
+
+* **rust:** run coding and plain chats on Codex, and pick the effort ([b4f9f5d](https://github.com/alexemilberg/orc/commit/b4f9f5d2abd9a429e65fd9fe3ac4c4403782bc21))
+* **rust:** run coding and plain chats on Codex, and pick the effort ([1b68f33](https://github.com/alexemilberg/orc/commit/1b68f33290a827b3ad584ff63cbcc7ee08e58801))
+
+
+### Bug Fixes
+
+* **rust:** close the gaps a review found in Codex chats and effort ([333be99](https://github.com/alexemilberg/orc/commit/333be9989096b4a565f211724d179bb1a9ba4041))
+
 ## [0.41.0](https://github.com/alexemilberg/orc/compare/orc-v0.40.0...orc-v0.41.0) (2026-12-27)
 
 
