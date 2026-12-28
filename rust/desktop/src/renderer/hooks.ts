@@ -104,31 +104,31 @@ export function useSlashCommands(source: SlashCommandSource, key: number, enable
 	return commands;
 }
 
-/** How often the sidebar asks for Claude's limits; the daemon keeps a reading as long. */
+/** How often the sidebar asks for the agents' limits; the daemon keeps a reading as long. */
 const USAGE_POLL_MS = 60_000;
 
-export interface ClaudeUsageState {
-	/** The computer's own Claude Code login (`device-claude`), once read. */
-	account: AgentAccount | null;
+export interface UsageState {
+	/** The computer's own logins (`device-claude`, `device-codex`), once read. */
+	accounts: AgentAccount[] | null;
 	/** Why the last request failed, when it did and nothing was read before. */
 	error: string | null;
 	refreshing: boolean;
-	/** Asks Claude Code again now. */
+	/** Asks the agents again now. */
 	refresh: () => void;
 }
 
 /**
- * Claude's usage limits on `daemonId`'s machine, read while that daemon is
+ * Claude's and Codex's usage limits on `daemonId`'s machine, read while that daemon is
  * up (null: none is): on start, every minute while the window is visible, and
  * when it comes back into view.
  */
-export function useClaudeUsage(daemonId: string | null): ClaudeUsageState {
-	const [account, setAccount] = useState<AgentAccount | null>(null);
+export function useUsage(daemonId: string | null): UsageState {
+	const [accounts, setAccounts] = useState<AgentAccount[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [refreshing, setRefreshing] = useState(false);
 	const load = useRef<(refresh: boolean) => Promise<void>>(async () => {});
 	useEffect(() => {
-		setAccount(null);
+		setAccounts(null);
 		setError(null);
 		if (!daemonId) return;
 		let live = true;
@@ -136,7 +136,7 @@ export function useClaudeUsage(daemonId: string | null): ClaudeUsageState {
 			const res = await api.listAgentAccounts(daemonId, refresh);
 			if (!live) return;
 			if (res.ok) {
-				setAccount(res.data.accounts.find((a) => a.provider === "claude" && a.device) ?? null);
+				setAccounts(res.data.accounts.filter((a) => a.device));
 				setError(null);
 			} else {
 				setError(res.error.message);
@@ -158,7 +158,7 @@ export function useClaudeUsage(daemonId: string | null): ClaudeUsageState {
 		setRefreshing(true);
 		void load.current(true).finally(() => setRefreshing(false));
 	}, []);
-	return { account, error, refreshing, refresh };
+	return { accounts, error, refreshing, refresh };
 }
 
 /** The daemons the app is connected to; null until the main process has said. */

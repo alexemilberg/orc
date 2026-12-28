@@ -210,6 +210,9 @@ pub struct ConfigChoice {
     pub value: String,
     pub name: String,
     pub description: Option<String>,
+    /// The choice's `_meta`, kept as it came. Our own drivers say there
+    /// which effort levels a model takes (`_meta.orc`).
+    pub meta: Option<Value>,
 }
 
 impl ConfigOption {
@@ -252,6 +255,9 @@ impl ConfigOption {
                         if let Some(d) = &c.description {
                             o["description"] = json!(d);
                         }
+                        if let Some(meta) = &c.meta {
+                            o["_meta"] = meta.clone();
+                        }
                         o
                     })
                     .collect();
@@ -292,6 +298,7 @@ fn select_choices(options: &Value) -> Vec<ConfigChoice> {
                 value: value.to_string(),
                 name: o["name"].as_str().unwrap_or(value).to_string(),
                 description: o["description"].as_str().map(str::to_string),
+                meta: o.get("_meta").filter(|m| m.is_object()).cloned(),
             });
         }
     }
@@ -314,7 +321,7 @@ pub struct Prompt {
     pub text: String,
     pub images: Vec<PromptImage>,
     /// A note for the agent beside the message, never part of its text
-    /// (`_meta.orc.context`; only our Claude Code driver reads it).
+    /// (`_meta.orc.context`; only our own drivers read it).
     pub context: Option<String>,
 }
 

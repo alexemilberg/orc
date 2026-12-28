@@ -56,7 +56,7 @@ describe("api across daemons", () => {
 		const attached = { attachments: [{ mimeType: "image/png", data: "AAAA" }] };
 		for (const [features, starts] of [[undefined, false], [["firstMessageAttachments"], true]] as const) {
 			const calls = installBridge((_, req) => ({ status: 200, ok: true, body: req.path === "/api/v1/daemon" ? { features } : { session: session("orc-2", "orc") } }));
-			for (const res of [await api.createSession("srv:orc", "", {}, "claude-code", attached), await api.createPlainChat("srv", "", {}, attached)]) expect(res.ok).toBe(starts);
+			for (const res of [await api.createSession("srv:orc", "", {}, "claude-code", attached), await api.createPlainChat("srv", "", "codex", {}, attached)]) expect(res.ok).toBe(starts);
 			expect(calls.filter(([, req]) => req.method === "POST")).toHaveLength(starts ? 2 : 0);
 		}
 	});

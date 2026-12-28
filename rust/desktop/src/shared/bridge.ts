@@ -473,6 +473,8 @@ export interface ConversationSnapshot {
 export interface TurnSettings {
 	/** The agent's model id (`opus`, ...); absent for its default. */
 	model?: string;
+	/** One of the model's effort levels (`high`, ...); absent for its default. A change to `default` goes back to it. */
+	reasoningEffort?: string;
 	/** `default`, `accept-edits`, `auto` or `bypass-permissions`. */
 	approvalMode?: string;
 	planMode?: boolean;
@@ -488,6 +490,10 @@ export interface ChatModel {
 	displayName: string;
 	description?: string;
 	default: boolean;
+	/** The effort levels it takes; none when it has no such setting, absent when the agent has not said. */
+	efforts?: string[];
+	/** The level it runs with unless another is picked, where the agent says. */
+	defaultEffort?: string;
 }
 
 /** One permission mode the agent offers, in the Go API's terms. */
@@ -549,7 +555,7 @@ export interface AgentAccountLimits {
 	extraUsage?: { enabled: boolean; usedCredits?: number | null; monthlyLimit?: number | null; currency?: string };
 }
 
-/** One account of `GET /api/v1/agents/accounts`; the Rust daemon reports only `device-claude`. */
+/** One account of `GET /api/v1/agents/accounts`; the Rust daemon reports `device-claude`, and `device-codex` where Codex is installed. */
 export interface AgentAccount {
 	id: string;
 	provider: "claude" | "codex" | "agy";

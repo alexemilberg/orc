@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 orc-claude.workspace = true
+orc-codex.workspace = true
 orc-daemon.workspace = true
 orc-store.workspace = true
 anyhow.workspace = true
@@ -40,3 +41,9 @@ path = "fake-agent/main.rs"
 [[bin]]
 name = "fake-claude"
 path = "fake-claude/main.rs"
+
+# A scripted Codex (`codex app-server`) for testing `orcd codex-acp`; what it
+# does follows the prompt.
+[[bin]]
+name = "fake-codex"
+path = "fake-codex/main.rs"

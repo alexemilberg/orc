@@ -1,4 +1,5 @@
-import { Check, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, type LucideIcon } from "lucide-react";
+import { useState } from "react";
+import { Check, Gauge, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, type LucideIcon } from "lucide-react";
 import type { ModelsResponse, PermissionModeChoice, TurnSettings } from "../../shared/bridge";
 import { cn } from "@/lib/utils";
 import {
@@ -8,6 +9,9 @@ import {
 	approvalChange,
 	approvalChoices,
 	defaultResolvesTo,
+	effortChoices,
+	effortLabel,
+	modelChange,
 	modelLabel,
 	modelRowLabel,
 	offersPlan,
@@ -18,6 +22,8 @@ import {
 import { AgentMark } from "./AgentMark";
 import { Button, GHOST_PILL_CLASS } from "./ui/button";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuLabel, OptionMenuTrigger, TRIGGER_CLASS } from "./ui/option-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { StepSlider } from "./ui/slider";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 // After the main app's chat/TurnSettingsBar and chat/AgentSwitchPicker: the
@@ -46,13 +52,15 @@ const RAIL_ITEM_CLASS = cn(
 );
 
 /**
- * The agent and its model. The menu opens with a rail of agents (all but
- * Codex run so far; it says "Coming later"), then the models. The
- * rail picks the agent only for a chat not started yet (`onHarnessChange`).
+ * The agent and its model. The menu opens with a rail of agents (one that
+ * can't run yet says "Coming later"), then the models. The rail
+ * picks the agent only for a chat not started yet (`onHarnessChange`). A plain chat's
+ * (`plain`) lists only the agents that can run one.
  */
 export function AgentModelPicker({
 	harness = "claude-code",
 	onHarnessChange,
+	plain = false,
 	catalog,
 	settings,
 	onChange,
@@ -60,6 +68,7 @@ export function AgentModelPicker({
 }: {
 	harness?: string;
 	onHarnessChange?: (harness: string) => void;
+	plain?: boolean;
 	catalog: ModelsResponse | null;
 	settings: TurnSettings;
 	onChange: (change: TurnSettings) => void;
@@ -77,7 +86,7 @@ export function AgentModelPicker({
 			<OptionMenuContent align="start" side="top" className="w-64 text-label!">
 				<TooltipProvider>
 					<div role="radiogroup" aria-label="Agents" className="flex items-center gap-0.5 pb-1">
-						{HARNESSES.map((h) => {
+						{HARNESSES.filter((h) => !plain || h.plainChats).map((h) => {
 							const checked = h.id === harness;
 							const reason = h.available ? (onHarnessChange || checked ? undefined : "Starts with the chat") : "Coming later";
 							const name = reason ? `${h.name} (${reason})` : h.name;
@@ -113,9 +122,9 @@ export function AgentModelPicker({
 				) : (
 					<div className="flex max-h-72 flex-col gap-px overflow-y-auto">
 						{models.map((m) => {
-							const hint = m.default ? defaultResolvesTo(m) : undefined;
+							const hint = defaultResolvesTo(m);
 							return (
-								<OptionMenuItem key={m.id} radio active={m.id === selected} onSelect={() => onChange({ model: m.id })} className="text-xs text-foreground">
+								<OptionMenuItem key={m.id} radio active={m.id === selected} onSelect={() => onChange(modelChange(m, settings))} className="text-xs text-foreground">
 									<span className="min-w-0 truncate">{modelRowLabel(m)}</span>
 									{hint ? <span className="ml-auto shrink-0 pl-2 text-micro text-muted-foreground/70">{hint}</span> : null}
 								</OptionMenuItem>
@@ -125,6 +134,74 @@ export function AgentModelPicker({
 				)}
 			</OptionMenuContent>
 		</OptionMenu>
+	);
+}
+
+/** How hard the model thinks, from its own levels; nothing for a model without any. */
+export function EffortPicker({
+	catalog,
+	settings,
+	onChange,
+	disabled = false,
+}: {
+	catalog: ModelsResponse | null;
+	settings: TurnSettings;
+	onChange: (change: TurnSettings) => void;
+	disabled?: boolean;
+}) {
+	const choices = effortChoices(catalog?.models ?? [], settings);
+	// The level under the thumb while it is dragged; the change is made when it is let go.
+	const [dragged, setDragged] = useState<string | null>(null);
+	if (!choices) return null;
+	const { levels } = choices;
+	const names = levels.map(effortLabel);
+	const shown = dragged && levels.includes(dragged) ? dragged : choices.current;
+	const label = shown ? effortLabel(shown) : "Default";
+	return (
+		<Popover onOpenChange={() => setDragged(null)}>
+			<PopoverTrigger aria-label={`Effort: ${label}`} title="Effort: how hard the model thinks" disabled={disabled} className={cn(TRIGGER_CLASS, "shrink-0 px-2")}>
+				<Gauge aria-hidden="true" className="size-3.5 shrink-0" />
+				<span>{label}</span>
+			</PopoverTrigger>
+			<PopoverContent align="start" side="top" aria-label="Effort" className="w-64 gap-1 p-3">
+				<div className="flex h-6 items-center justify-between gap-2">
+					<span className="text-muted-foreground">
+						Effort <span className="font-medium text-foreground">{label}</span>
+					</span>
+					{choices.isDefault ? (
+						choices.current && !dragged ? <span className="text-micro text-passive">Default</span> : null
+					) : (
+						<Button
+							variant="quiet"
+							size="xs"
+							disabled={disabled}
+							onClick={(e) => {
+								// The button goes away: keep the keyboard on the slider.
+								e.currentTarget.closest("[role=dialog]")?.querySelector<HTMLElement>("[role=slider]")?.focus();
+								onChange({ reasoningEffort: "default" });
+							}}
+						>
+							Use default
+						</Button>
+					)}
+				</div>
+				<StepSlider
+					steps={names}
+					value={shown ? levels.indexOf(shown) : null}
+					label="Effort"
+					disabled={disabled}
+					onChange={(step) => setDragged(levels[step])}
+					onCommit={(step) => {
+						setDragged(null);
+						onChange({ reasoningEffort: levels[step] });
+					}}
+				/>
+				<div aria-hidden="true" className="flex justify-between text-micro text-passive">
+					<span>{names[0]}</span>
+					<span>{names.length > 1 ? names[names.length - 1] : null}</span>
+				</div>
+			</PopoverContent>
+		</Popover>
 	);
 }
 

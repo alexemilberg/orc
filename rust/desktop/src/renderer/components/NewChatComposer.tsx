@@ -8,7 +8,7 @@ import { api } from "../lib/api";
 import { MODES_WAIT_MS, defaultSkipped, isBuiltIn, newChatSettings, useChatDefaults } from "../lib/chat-defaults";
 import { harnessName, startSettings } from "../lib/composer-settings";
 import { useAttachments } from "./Attachments";
-import { AgentModelPicker, PermissionPicker, PlanPill } from "./ComposerSettings";
+import { AgentModelPicker, EffortPicker, PermissionPicker, PlanPill } from "./ComposerSettings";
 import { useSlashMenu } from "./SlashCommandMenu";
 
 /**
@@ -170,6 +170,7 @@ export function NewChatComposer({
 			<div className="flex min-w-0 items-center gap-1">
 				{attachments.button}
 				<AgentModelPicker harness={harness} onHarnessChange={changeHarness} catalog={catalog} settings={settings} onChange={changeSettings} disabled={disabled || starting} />
+				<EffortPicker catalog={catalog} settings={settings} onChange={changeSettings} disabled={disabled || starting} />
 			</div>
 			<div className="flex shrink-0 items-center gap-1">
 				<PermissionPicker catalog={catalog} settings={shown} onChange={changeSettings} disabled={disabled || starting || queued || pending} />

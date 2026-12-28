@@ -7,19 +7,27 @@ import {
 	approvalChoices,
 	contextReading,
 	defaultResolvesTo,
+	effortChoices,
+	effortLabel,
+	modelChange,
 	formatTokens,
 	modelLabel,
 	modelRowLabel,
 	offersPlan,
 	permissionLabel,
+	plainChatName,
 	planChange,
 	selectedApproval,
 	startSettings,
 } from "./composer-settings";
 
 describe("harnesses", () => {
-	it("offers every agent but Codex so far", () => {
-		expect(HARNESSES.filter((h) => h.available).map((h) => h.id)).toEqual(["claude-code", "opencode", "cursor", "grok"]);
+	it("offers every agent", () => {
+		expect(HARNESSES.filter((h) => h.available).map((h) => h.id)).toEqual(["claude-code", "codex", "opencode", "cursor", "grok"]);
+	});
+
+	it("offers only the agents that can go without coding tools in plain chats", () => {
+		expect(HARNESSES.filter((h) => h.plainChats).map((h) => h.id)).toEqual(["claude-code", "codex"]);
 	});
 
 	it("names a chat's agent, Claude Code for chats from before harnesses", () => {
@@ -27,6 +35,7 @@ describe("harnesses", () => {
 		expect(harnessName("")).toBe("Claude Code");
 		expect(harnessName(undefined)).toBe("Claude Code");
 		expect(harnessName("someday")).toBe("someday");
+		expect([plainChatName(undefined), plainChatName("codex")]).toEqual(["Claude", "Codex"]);
 	});
 });
 
@@ -67,6 +76,32 @@ describe("models", () => {
 		expect(modelLabel([{ id: "default", displayName: "Default", default: true }], undefined)).toBe("Default");
 		expect(modelLabel([], undefined)).toBe("Default model");
 		expect(models.map(modelRowLabel)).toEqual(["Default", "Opus 5.5"]);
+	});
+
+	it("offers the chosen model's effort levels", () => {
+		const claude = [
+			{ id: "default", displayName: "Default", default: true, efforts: ["low", "xhigh"] },
+			{ id: "haiku", displayName: "Haiku 5.5", default: false, efforts: [] },
+		];
+		// Claude Code does not say which level its default is.
+		expect(effortChoices(claude, {})).toEqual({ levels: ["low", "xhigh"], current: null, isDefault: true });
+		expect(effortChoices(claude, { reasoningEffort: "default" })?.current).toBeNull();
+		expect(effortChoices(claude, { reasoningEffort: "xhigh" })).toMatchObject({ current: "xhigh", isDefault: false });
+		expect(effortChoices(claude, { model: "haiku", reasoningEffort: "low" })).toBeNull();
+		expect(effortChoices(models, {})).toBeNull();
+		// Codex does.
+		const codex = [{ id: "gpt", displayName: "GPT", description: "Strong", default: true, efforts: ["low", "medium"], defaultEffort: "medium" }];
+		expect(effortChoices(codex, {})).toEqual({ levels: ["low", "medium"], current: "medium", isDefault: true });
+		expect(effortChoices(codex, { reasoningEffort: "low" })?.isDefault).toBe(false);
+		expect(effortChoices(codex, { reasoningEffort: "max" })?.current).toBe("medium");
+		expect([modelLabel(codex, undefined), modelRowLabel(codex[0])]).toEqual(["GPT", "GPT"]);
+		expect(["low", "xhigh"].map(effortLabel)).toEqual(["Low", "Extra high"]);
+
+		expect(modelChange(claude[0], { reasoningEffort: "low" })).toEqual({ model: "default" });
+		const change = modelChange(claude[1], { reasoningEffort: "low" });
+		expect("reasoningEffort" in change && change.reasoningEffort).toBe(undefined);
+		expect(startSettings({ reasoningEffort: "low" })).toEqual({ effort: "low" });
+		expect(startSettings({ reasoningEffort: "default" })).toEqual({});
 	});
 
 	it("starts a chat with the spawn request's names", () => {

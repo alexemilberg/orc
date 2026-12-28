@@ -1,14 +1,16 @@
-//! The computer's own Claude Code login and its usage limits:
+//! The computer's own Claude Code and Codex logins and their usage limits:
 //! `GET /api/v1/agents/accounts`.
 //!
 //! Read like the Go daemon's `agentaccount` adapter: the daemon starts the
 //! user's `claude` in stream-json mode and sends it Claude Code's own
-//! `get_usage` control request. The CLI reads the limits with its own login;
-//! the daemon never sees a token, and the request costs none.
+//! `get_usage` control request, and asks a `codex app-server` for
+//! `account/rateLimits/read`. The CLIs read the limits with their own logins;
+//! the daemon never sees a token, and the requests cost none.
 //!
-//! The answer uses the Go `AgentAccountsResponse` shape with one account,
-//! `device-claude`. A reading is kept for a minute, and callers that arrive
-//! while one is being taken wait for it instead of starting another CLI.
+//! The answer uses the Go `AgentAccountsResponse` shape: `device-claude`, and
+//! `device-codex` where Codex is installed. A reading is kept for a minute,
+//! and callers that arrive while one is being taken wait for it instead of
+//! starting another CLI.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -18,7 +20,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{DateTime, TimeZone, Utc};
-use process_wrap::tokio::{CommandWrap, KillOnDrop};
+use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -29,12 +31,15 @@ use crate::agent::AgentSettings;
 /// The computer's own Claude Code login, as the Go daemon names it.
 pub const DEVICE_CLAUDE: &str = "device-claude";
 
-/// How long a reading answers without asking Claude Code again.
+/// The computer's own Codex login, as the Go daemon names it.
+pub const DEVICE_CODEX: &str = "device-codex";
+
+/// How long a reading answers without asking the CLI again.
 const FRESH_FOR: Duration = Duration::from_secs(60);
 /// `?refresh=true` still reuses a reading this new, so a busy caller cannot
 /// start one CLI after another.
 const REFRESH_FLOOR: Duration = Duration::from_secs(10);
-/// How long Claude Code may take to answer.
+/// How long a CLI may take to answer.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
 const REQUEST_ID: &str = "orcd-usage";
@@ -54,7 +59,7 @@ pub struct Account {
     pub default: bool,
     pub signed_in: bool,
     pub logged_in: bool,
-    /// Claude's plan (`pro`, `max`, ...), when signed in.
+    /// The plan (Claude's `pro`, `max`, ...; Codex's `plus`, ...), when signed in.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub plan: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -67,10 +72,18 @@ pub struct Account {
 }
 
 impl Account {
-    fn device() -> Self {
+    fn claude() -> Self {
+        Self::device(DEVICE_CLAUDE, "claude")
+    }
+
+    fn codex() -> Self {
+        Self::device(DEVICE_CODEX, "codex")
+    }
+
+    fn device(id: &'static str, provider: &'static str) -> Self {
         Self {
-            id: DEVICE_CLAUDE,
-            provider: "claude",
+            id,
+            provider,
             device: true,
             kind: "subscription",
             default: true,
@@ -104,7 +117,8 @@ pub struct Limits {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Window {
-    /// `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet` or `model:<name>`.
+    /// `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet` or `model:<name>`;
+    /// for Codex `primary` or `secondary`.
     pub id: String,
     pub label: String,
     /// 0–100.
@@ -195,7 +209,7 @@ impl WireMoney {
 /// The account a `get_usage` answer describes. A signed-out Claude Code
 /// answers with no plan and no limits.
 pub(crate) fn account_from_usage(usage: WireUsage, now: DateTime<Utc>) -> Account {
-    let mut account = Account::device();
+    let mut account = Account::claude();
     let plan = usage.subscription_type.unwrap_or_default();
     if plan.trim().is_empty() {
         return account.with_problem(
@@ -319,27 +333,25 @@ pub(crate) fn renewal_pending(config_dir: &Path, now: DateTime<Utc>) -> bool {
         })
 }
 
-/// Asks the Claude Code at `claude` for its usage limits.
-async fn probe(claude: &Path, config_dir: Option<&Path>) -> Result<WireUsage, String> {
-    let mut cmd = CommandWrap::with_new(claude, |cmd| {
-        cmd.args([
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--input-format",
-            "stream-json",
-        ])
-        // A throwaway folder keeps a project's own Claude settings out of it.
-        .current_dir(std::env::temp_dir())
-        .env_remove(orc_acp::TOKEN_ENV)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-        if let Some(dir) = config_dir {
-            cmd.env("CLAUDE_CONFIG_DIR", dir);
+/// Starts a CLI to ask it one thing: in a throwaway folder, which keeps a
+/// project's own settings out of it, and with whatever it starts ending with
+/// it, as for chat agents.
+fn start_cli(
+    program: &Path,
+    args: &[&str],
+    env: Option<(&str, &Path)>,
+) -> std::io::Result<Box<dyn ChildWrapper>> {
+    let mut cmd = CommandWrap::with_new(program, |cmd| {
+        cmd.args(args)
+            .current_dir(std::env::temp_dir())
+            .env_remove(orc_acp::TOKEN_ENV)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if let Some((key, value)) = env {
+            cmd.env(key, value);
         }
     });
-    // Whatever the CLI starts ends with it, as for chat agents.
     #[cfg(windows)]
     {
         use process_wrap::tokio::{CreationFlags, JobObject};
@@ -349,85 +361,197 @@ async fn probe(claude: &Path, config_dir: Option<&Path>) -> Result<WireUsage, St
     #[cfg(unix)]
     cmd.wrap(process_wrap::tokio::ProcessGroup::leader());
     cmd.wrap(KillOnDrop);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Could not start Claude Code: {e}"))?;
+    cmd.spawn()
+}
+
+/// Writes `requests` to the CLI, a line each, and reads until `pick` takes an
+/// answer. `name` is the CLI's, for messages.
+async fn ask_cli<T>(
+    mut child: Box<dyn ChildWrapper>,
+    name: &str,
+    requests: &[Value],
+    pick: impl Fn(Value) -> Option<Result<T, String>>,
+) -> Result<T, String> {
     let mut stdin = child.stdin().take().expect("piped stdin");
     let stdout = child.stdout().take().expect("piped stdout");
-
     let answer = async {
-        let request = json!({
-            "type": "control_request",
-            "request_id": REQUEST_ID,
-            "request": { "subtype": "get_usage", "skip_behaviors": true },
-        });
+        let lines: String = requests.iter().map(|r| format!("{r}\n")).collect();
         stdin
-            .write_all(format!("{request}\n").as_bytes())
+            .write_all(lines.as_bytes())
             .await
-            .map_err(|e| format!("Could not ask Claude Code for its limits: {e}"))?;
-        // Stdin stays open: Claude Code exits once it closes, maybe before answering.
+            .map_err(|e| format!("Could not ask {name} for its limits: {e}"))?;
+        // Stdin stays open: the CLI exits once it closes, maybe before answering.
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            let Ok(msg) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            let response = &msg["response"];
-            if msg["type"] != "control_response" || response["request_id"] != REQUEST_ID {
-                continue;
+            if let Ok(message) = serde_json::from_str::<Value>(&line)
+                && let Some(answer) = pick(message)
+            {
+                return answer;
             }
-            if response["subtype"] != "success" {
-                let error = response["error"].as_str().unwrap_or("").trim();
-                return Err(format!("Claude Code could not read its limits: {error}"));
-            }
-            return serde_json::from_value::<WireUsage>(response["response"].clone())
-                .map_err(|e| format!("Claude Code's limits were unreadable: {e}"));
         }
-        Err("Claude Code ended without reporting its limits.".to_string())
+        Err(format!("{name} ended without reporting its limits."))
     };
     let result = tokio::time::timeout(PROBE_TIMEOUT, answer)
         .await
-        .unwrap_or_else(|_| Err("Claude Code took too long to report its limits.".to_string()));
+        .unwrap_or_else(|_| Err(format!("{name} took too long to report its limits.")));
     drop(stdin);
     let _ = Box::into_pin(child.kill()).await;
     result
 }
 
-/// Reads the device account's limits, at most once a minute.
+/// Asks the Claude Code at `claude` for its usage limits.
+async fn probe(claude: &Path, config_dir: Option<&Path>) -> Result<WireUsage, String> {
+    let args = [
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--input-format",
+        "stream-json",
+    ];
+    let child = start_cli(claude, &args, config_dir.map(|d| ("CLAUDE_CONFIG_DIR", d)))
+        .map_err(|e| format!("Could not start Claude Code: {e}"))?;
+    let request = json!({
+        "type": "control_request",
+        "request_id": REQUEST_ID,
+        "request": { "subtype": "get_usage", "skip_behaviors": true },
+    });
+    ask_cli(child, "Claude Code", &[request], |msg| {
+        let response = &msg["response"];
+        if msg["type"] != "control_response" || response["request_id"] != REQUEST_ID {
+            return None;
+        }
+        if response["subtype"] != "success" {
+            let error = response["error"].as_str().unwrap_or("").trim();
+            return Some(Err(format!(
+                "Claude Code could not read its limits: {error}"
+            )));
+        }
+        Some(
+            serde_json::from_value::<WireUsage>(response["response"].clone())
+                .map_err(|e| format!("Claude Code's limits were unreadable: {e}")),
+        )
+    })
+    .await
+}
+
+/// Asks the Codex at `codex` for its account and its usage limits; `None`
+/// when it is signed out (or uses an API key, which has no limits).
+async fn probe_codex(codex: &Path) -> Result<Option<Value>, String> {
+    let child = start_cli(codex, &["app-server"], None)
+        .map_err(|e| format!("Could not start Codex: {e}"))?;
+    let requests = [
+        json!({ "id": 0, "method": "initialize", "params": {
+            "clientInfo": { "name": "orc", "title": "orc", "version": env!("CARGO_PKG_VERSION") },
+        } }),
+        json!({ "method": "initialized", "params": {} }),
+        json!({ "id": 1, "method": "account/read", "params": {} }),
+        json!({ "id": 2, "method": "account/rateLimits/read", "params": {} }),
+    ];
+    ask_cli(child, "Codex", &requests, |msg| {
+        if msg.get("method").is_some() {
+            return None;
+        }
+        let error = msg["error"]["message"].as_str();
+        match msg["id"].as_i64() {
+            Some(1) if error.is_none() && msg["result"]["account"]["type"] != "chatgpt" => {
+                Some(Ok(None))
+            }
+            Some(2) => Some(match error {
+                Some(e) => Err(format!("Codex could not read its limits: {e}")),
+                None => Ok(Some(msg["result"]["rateLimits"].clone())),
+            }),
+            _ => None,
+        }
+    })
+    .await
+}
+
+/// The account Codex's `rateLimits` describe (`None`: signed out). How long
+/// the windows are depends on the plan.
+fn account_from_codex(limits: Option<&Value>, now: DateTime<Utc>) -> Account {
+    let mut account = Account::codex();
+    let Some(limits) = limits else {
+        return account.with_problem("Codex is not signed in to a ChatGPT plan.", "other_login");
+    };
+    account.signed_in = true;
+    account.logged_in = true;
+    account.plan = limits["planType"].as_str().unwrap_or("").to_string();
+    let windows = ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|id| {
+            let window = &limits[id];
+            let used = window["usedPercent"].as_f64().filter(|u| u.is_finite())?;
+            let minutes = window["windowDurationMins"].as_u64().unwrap_or(0);
+            Some(Window {
+                id: id.to_string(),
+                label: window_label(minutes),
+                used_percent: used.clamp(0.0, 100.0),
+                resets_at: window["resetsAt"]
+                    .as_i64()
+                    .and_then(|at| Utc.timestamp_opt(at, 0).single()),
+                duration_minutes: u32::try_from(minutes).unwrap_or(u32::MAX),
+            })
+        })
+        .collect();
+    account.limits = Some(Limits {
+        windows,
+        fetched_at: now,
+        extra_usage: None,
+    });
+    account
+}
+
+/// A window by its length, as Claude's are named: "Session (5h)", "Weekly".
+fn window_label(minutes: u64) -> String {
+    const DAY: u64 = 24 * 60;
+    match minutes {
+        0 => "Limit".to_string(),
+        m if m < DAY => format!("Session ({}h)", m.div_ceil(60)),
+        m if m == DAY => "Daily".to_string(),
+        m if m == 7 * DAY => "Weekly".to_string(),
+        m if (28 * DAY..=31 * DAY).contains(&m) => "Monthly".to_string(),
+        m => format!("{} days", m.div_ceil(DAY)),
+    }
+}
+
+/// An account's last reading and when it was taken. Held while a probe runs,
+/// so callers meanwhile wait for its result.
+type Reading = Mutex<Option<(Instant, Account)>>;
+
+/// Reads the device accounts' limits, each at most once a minute.
 pub struct Accounts {
     agents: AgentSettings,
-    /// The last reading and when it was taken. Held while a probe runs, so
-    /// callers meanwhile wait for its result.
-    last: Mutex<Option<(Instant, Account)>>,
+    claude: Reading,
+    codex: Reading,
 }
 
 impl Accounts {
     pub fn new(agents: AgentSettings) -> Arc<Self> {
         Arc::new(Self {
             agents,
-            last: Mutex::new(None),
+            claude: Mutex::new(None),
+            codex: Mutex::new(None),
         })
     }
 
-    /// Every account: today only `device-claude`. `refresh` asks Claude Code
-    /// again unless the last reading is only seconds old.
+    /// `device-claude`, and `device-codex` where Codex is installed.
+    /// `refresh` asks the CLIs again unless the last reading is only seconds
+    /// old.
     pub async fn list(&self, refresh: bool) -> Vec<Account> {
-        let mut last = self.last.lock().await;
-        if let Some((at, account)) = last.as_ref() {
-            let age = at.elapsed();
-            if age < REFRESH_FLOOR || (!refresh && age < FRESH_FOR) {
-                return vec![account.clone()];
-            }
-        }
-        let previous = last.take().map(|(_, account)| account);
-        let account = self.read(previous).await;
-        *last = Some((Instant::now(), account.clone()));
-        vec![account]
+        let claude = reading(&self.claude, refresh, |previous| self.read(previous));
+        let codex = async {
+            let codex = self.agents.codex_executable().ok()?;
+            let read = |previous| read_codex(codex, previous);
+            Some(reading(&self.codex, refresh, read).await)
+        };
+        let (claude, codex) = tokio::join!(claude, codex);
+        [Some(claude), codex].into_iter().flatten().collect()
     }
 
     async fn read(&self, previous: Option<Account>) -> Account {
         let claude = match self.agents.claude_executable() {
             Ok(path) => path,
-            Err(message) => return Account::device().with_problem(message, "cli_missing"),
+            Err(message) => return Account::claude().with_problem(message, "cli_missing"),
         };
         // An old reading beats none: it is kept, with why it is not newer.
         let last_good = previous.filter(|prev| prev.signed_in);
@@ -443,7 +567,7 @@ impl Accounts {
             let account = last_good.unwrap_or_else(|| Account {
                 signed_in: true,
                 logged_in: true,
-                ..Account::device()
+                ..Account::claude()
             });
             return account.with_problem(RENEWAL_PENDING, "unavailable");
         }
@@ -452,9 +576,42 @@ impl Accounts {
             Err(message) => {
                 tracing::warn!(%message, "reading Claude Code's limits failed");
                 last_good
-                    .unwrap_or_else(Account::device)
+                    .unwrap_or_else(Account::claude)
                     .with_problem(message, "unavailable")
             }
+        }
+    }
+}
+
+/// The last reading while it is fresh, else a new one from `read`.
+async fn reading<F: Future<Output = Account>>(
+    last: &Reading,
+    refresh: bool,
+    read: impl FnOnce(Option<Account>) -> F,
+) -> Account {
+    let mut last = last.lock().await;
+    if let Some((at, account)) = last.as_ref() {
+        let age = at.elapsed();
+        if age < REFRESH_FLOOR || (!refresh && age < FRESH_FOR) {
+            return account.clone();
+        }
+    }
+    let previous = last.take().map(|(_, account)| account);
+    let account = read(previous).await;
+    *last = Some((Instant::now(), account.clone()));
+    account
+}
+
+async fn read_codex(codex: PathBuf, previous: Option<Account>) -> Account {
+    match probe_codex(&codex).await {
+        Ok(limits) => account_from_codex(limits.as_ref(), Utc::now()),
+        Err(message) => {
+            tracing::warn!(%message, "reading Codex's limits failed");
+            // An old reading beats none: it is kept, with why it is not newer.
+            previous
+                .filter(|prev| prev.signed_in)
+                .unwrap_or_else(Account::codex)
+                .with_problem(message, "unavailable")
         }
     }
 }
@@ -477,6 +634,31 @@ pub async fn list_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_windows_are_named_by_their_length() {
+        let a = account_from_codex(
+            Some(&json!({
+                "planType": "plus",
+                "primary": { "usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1798414692 },
+                "secondary": { "usedPercent": 40, "windowDurationMins": 10080, "resetsAt": null },
+            })),
+            now(),
+        );
+        assert_eq!(
+            (a.id, a.plan.as_str(), a.signed_in),
+            (DEVICE_CODEX, "plus", true)
+        );
+        let windows = a.limits.unwrap().windows;
+        let labels: Vec<_> = windows.iter().map(|w| w.label.as_str()).collect();
+        assert_eq!(labels, ["Session (5h)", "Weekly"]);
+        assert_eq!(windows[0].resets_at.unwrap().timestamp(), 1798414692);
+        assert_eq!(window_label(43_200), "Monthly");
+
+        let signed_out = account_from_codex(None, now());
+        assert_eq!(signed_out.problem_kind, Some("other_login"));
+        assert!(signed_out.limits.is_none());
+    }
 
     fn usage(v: Value) -> WireUsage {
         serde_json::from_value(v).unwrap()

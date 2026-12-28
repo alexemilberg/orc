@@ -34,6 +34,7 @@ export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; 
 /** What a new chat starts with (the Go spawn request's names). */
 export interface StartSettings {
 	model?: string;
+	effort?: string;
 	permissionMode?: string;
 	planMode?: boolean;
 }
@@ -177,10 +178,10 @@ export const api = {
 		}));
 	},
 	/** Starts a plain chat (no project; it can search and read the web, and read attached files) on `daemonId`'s computer, where it is kept. */
-	createPlainChat: async (daemonId: string, prompt: string, settings: Pick<StartSettings, "model"> = {}, attached: Attached = {}) => {
+	createPlainChat: async (daemonId: string, prompt: string, harness: string, settings: Pick<StartSettings, "model"> = {}, attached: Attached = {}) => {
 		const refused = await refuseIgnoredImages(daemonId, attached);
 		if (refused) return refused;
-		return map(await call<{ session: SessionView }>(daemonId, "POST", "/api/v1/sessions", { kind: "chat", prompt, harness: "claude-code", ...settings, ...attached, ...(await sender()) }), (d) => ({
+		return map(await call<{ session: SessionView }>(daemonId, "POST", "/api/v1/sessions", { kind: "chat", prompt, harness, ...settings, ...attached, ...(await sender()) }), (d) => ({
 			session: qualifySession(daemonId, d.session),
 		}));
 	},

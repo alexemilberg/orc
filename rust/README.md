@@ -12,8 +12,9 @@ Paths below that start with `backend/` or `frontend/` are in that submodule.
 | `crates/orc-daemon` | The daemon library: state paths, run file, single-instance lock, token guard, HTTP routes, projects, chat sessions (start, resume), the change stream |
 | `crates/orc-acp` | An Agent Client Protocol client: JSON-RPC over an agent process's stdio |
 | `crates/orc-claude` | Our own Claude Code driver: an ACP agent over Claude Code's headless stream-json protocol, served by `orcd claude-acp` (see [Chat](#chat)) |
+| `crates/orc-codex` | Our own Codex driver: an ACP agent over `codex app-server`, served by `orcd codex-acp` (see [Chat](#chat)) |
 | `crates/orc-store` | SQLite storage: versioned migrations, projects, sessions and their conversations, the `change_log` and its live broadcast |
-| `crates/orcd` | The `orcd` binary (`serve`, `status`, `version`, `claude-acp`); `fake-acp-agent`, a scripted ACP agent, and `fake-claude`, a scripted Claude Code, for tests and demos; the end-to-end tests (`tests/api.rs`), which run them |
+| `crates/orcd` | The `orcd` binary (`serve`, `status`, `version`, `claude-acp`, `codex-acp`); `fake-acp-agent`, a scripted ACP agent, `fake-claude`, a scripted Claude Code, and `fake-codex`, a scripted Codex, for tests and demos; the end-to-end tests (`tests/api.rs`), which run them |
 | `desktop/` | Slim Electron + React supervisor (shadcn primitives, design tokens taken over from the old app) |
 | `tools/release` | The port's own version: check and bump it (see [Releases](#releases)) |
 
@@ -42,8 +43,8 @@ Crates for later phases are added when they are needed.
   [Worktrees](#worktrees).
 
 Since then: syntax-highlighted code blocks with language, wrap and copy;
-model and permission pickers and a context-window ring in the composers (see
-[Model, permissions and context](#model-permissions-and-context)); a Details
+model, effort and permission pickers and a context-window ring in the composers (see
+[Model, effort, permissions and context](#model-effort-permissions-and-context)); a Details
 rail on the right of each chat, after the main app's session inspector: the
 chat's status and current turn, its plan, the files it changed, its five latest
 commands, edits and permission requests (a click scrolls the chat to that
@@ -53,8 +54,7 @@ snapshot, needs no endpoint of its own, and can be hidden or resized. Ctrl+B
 rail. The sidebar shows Claude's five-hour and weekly usage limits (see
 [Usage limits](#usage-limits)).
 
-Later, roughly in order: Codex (app-server protocol), effort and fast-mode
-pickers, terminals, PR tracking (GitHub and Forgejo).
+Later, roughly in order: a fast-mode picker, terminals, PR tracking (GitHub and Forgejo).
 
 ### API compatibility
 
@@ -79,7 +79,7 @@ are listed in this file.
 | `GET /api/v1/fs/dirs[?path=]` | token | `{path, parent, entries: [{name, path, gitRepo}], truncated}`: the subfolders of a folder on the daemon's machine (home by default), without dotted names, at most 500 |
 | `GET /api/v1/projects/{id}` | token | `{status: "ok", project}` |
 | `DELETE /api/v1/projects/{id}` | token | Archives the registration; files are untouched. `{projectId, removedStorageDir: false}` |
-| `GET /api/v1/agents/accounts[?refresh=true]` | token | `AgentAccountsResponse` with one account, `device-claude`: Claude Code's plan and usage limits. See [Usage limits](#usage-limits) |
+| `GET /api/v1/agents/accounts[?refresh=true]` | token | `AgentAccountsResponse` with `device-claude` and, where Codex is installed, `device-codex`: each one's plan and usage limits. See [Usage limits](#usage-limits) |
 | `GET /api/v1/events` | token | SSE change stream: `?after=<seq>\|latest`, `Last-Event-ID`, `cursor` and `heartbeat` frames, `X-Orc-Event-After` |
 | `POST /api/v1/sessions` | token | `SpawnSessionRequest` (`projectId`, `prompt`, `displayName`, `harness`, `mode`) → 201 `{session, promptBytes, systemPromptBytes}`. Rust-only `kind`: `code` (the default) or `chat` for a plain chat: no `projectId` and no worktree, id `chat-<n>`, run in `<data>/chats/<id>` (removed when the chat ends), `workspace.kind` `chat`, `projectId` `""`. Its Claude Code has web search, web fetch and Read (attached files only; the driver refuses any other) as its only tools, and a chat system prompt; only `claude-code` runs plain chats (400 `HARNESS_NOT_SUPPORTED`); another `kind` is 400 `KIND_NOT_SUPPORTED`. Rust-only `attachments` and `files` go with the first message, as in `.../conversation/messages`; `prompt` may then be left out. Rust-only `timeZone` and `locale` as in `.../conversation/messages` |
 | `GET /api/v1/sessions[?project=]` | token | `{sessions: ControllersSessionView[]}`, newest first |
@@ -125,7 +125,8 @@ sv-SE.` The app sends its timezone and region with the message; a scheduled
 message uses its schedule's timezone, and one without a timezone the daemon's
 own clock. The note is not part of the message or stored with it: it goes
 to the driver as `_meta.orc.context` on `session/prompt`, which gives it to
-Claude Code through a `UserPromptSubmit` hook. Coding chats get none.
+Claude Code through a `UserPromptSubmit` hook and to Codex as the turn's
+`additionalContext`. Coding chats get none.
 
 ### Attached files
 
@@ -136,7 +137,8 @@ never shows up in git. The agent is told the paths after the message's text
 and reads what it needs, so a large file does not fill its context. Claude Code
 is started with `--add-dir` for the chat's folder (`_meta.orc.filesDir`), so
 reading there does not ask. In a plain chat a `PreToolUse` hook refuses every
-Read outside that folder, whatever the user's Claude Code settings allow. Other agents follow their own rules for files
+Read outside that folder, whatever the user's Claude Code settings allow; Codex
+reads them there with the driver's `read_attachment`. Other agents follow their own rules for files
 outside the worktree.
 
 Word, Excel, PowerPoint, OpenDocument and zip files, which agents cannot read as
@@ -206,7 +208,8 @@ the desktop app reconnects from its last `seq` and replays what it missed.
 
 ## Chat
 
-A chat is a session that runs Claude Code over ACP in its own git worktree.
+A chat is a session that runs an agent over ACP in its own git worktree: Claude
+Code, or one of the others below.
 The daemon starts one agent process per chat and keeps it while the chat is
 open; turns sent while one runs are queued and run in order.
 
@@ -220,6 +223,49 @@ Claude Code (`CLAUDE_CODE_EXECUTABLE`): `ORC_CLAUDE_EXECUTABLE`, else
 the daemon stores none. `ORC_CLAUDE_ACP_COMMAND` runs any other program as
 the agent instead (the scripted one below).
 
+**Launching Codex.** `"harness": "codex"` runs `orcd codex-acp`
+(`crates/orc-codex`), one per chat: Codex speaks no ACP, so this drives your
+own `codex app-server` (`ORC_CODEX_EXECUTABLE`, else `codex` on `PATH`, else
+where its installer puts it), with your login and `~/.codex` configuration.
+Codex has a sandbox and an approval policy rather than modes. They go with
+every turn, so switching never restarts it; a switch during a turn takes
+effect with the next one (to Bypass Permissions, what the turn still asks is
+allowed at once):
+
+| Mode | Sandbox | Asks |
+| --- | --- | --- |
+| Manual | read-only | you, before edits and commands that need more |
+| Accept Edits | the project (and temp folders) can be written | you, before going beyond that |
+| Auto | as Accept Edits | Codex's own reviewer (`auto_review`) |
+| Plan Mode | read-only, Codex's `plan` collaboration mode | you |
+| Bypass Permissions | none | nobody |
+
+Accept Edits is wider than Claude Code's: commands that stay inside the
+sandbox run without asking too. Extra writable folders and network access in
+your Codex configuration are kept in it. A worktree's git data is outside the
+project folder, so commits ask.
+
+The driver maps Codex's items to the same updates as Claude Code's: streamed
+text and reasoning, commands, file changes as diffs, tool servers, web
+searches, its to-do list, context usage, compaction. Its questions (plan mode
+only, as Codex has it) and its approvals show as Claude Code's do. Codex ends a
+planning turn with the plan; the driver then asks which mode to carry it out
+in, and goes on in the same turn. `/compact`, `/review [what]` and your Codex
+skills are offered as slash commands. orc's own tools run without asking.
+Effort is the `reasoning_effort` option; the model and effort in your Codex
+configuration are the defaults. When Codex dies the driver leaves too, and the next message starts both
+again on the same conversation.
+
+Plain chats run on Codex as well (`_meta.orc.profile: "chat"`,
+`orc-codex/src/chat.rs`). Codex has no list of tools to pick from, so they are
+taken away in layers: every turn runs without an environment (then there is no
+shell, no file access and no patching, for helper agents either), the features
+and your tool servers that bring more tools are off, the sandbox is read-only,
+and every approval is refused. A Codex that runs a command anyway is stopped.
+Left are web search and `read_attachment`, the driver's own tool, which opens
+text and images from the chat's attachments folder and nothing else (no PDFs
+yet). Bots do not run on Codex.
+
 **Launching OpenCode.** A chat created with `"harness": "opencode"` runs
 your own `opencode acp` (`ORC_OPENCODE_EXECUTABLE`, else `opencode` on
 `PATH`, else `~/.opencode/bin/opencode`), which speaks ACP itself. OpenCode's
@@ -228,7 +274,7 @@ session modes are its agents, so the launch adds four primary agents to
 `orc-accept-edits`, `orc-auto` and `orc-bypass` (the only one with a rule,
 `permission: "allow"`). The daemon answers the others' requests as the Go
 driver did: in accept-edits it allows edits once, in auto everything OpenCode
-asks about, so your deny rules still hold. Usage limits stay Claude Code's.
+asks about, so your deny rules still hold. It has no usage limits in the app.
 
 **Launching Cursor and Grok.** `"harness": "cursor"` runs your own
 `cursor-agent acp` (`ORC_CURSOR_EXECUTABLE`, else `cursor-agent` on `PATH`,
@@ -307,6 +353,11 @@ acp`, `cursor-agent acp`, `grok agent stdio`): point
 at `$PWD/target/debug/fake-acp-agent`. A prompt containing "flags" answers
 with how it was launched.
 
+`ORC_CODEX_EXECUTABLE="$PWD/target/debug/fake-codex"` scripts Codex under the
+real driver: "run", "edit", "ask" (in plan mode), "settings", "wait", "fail" and
+"crash" do what they say (see `crates/orcd/fake-codex/main.rs`), and in plan
+mode anything else proposes a plan.
+
 Or keep the real driver and script Claude Code itself:
 
 ```bash
@@ -382,32 +433,38 @@ shown idle and hibernated (`hibernatedAt`, snapshot controller
 `hibernated`); turns that were running are marked `interrupted`
 (`DAEMON_RESTARTED`). Several messages at once start one agent.
 
-**Not yet** (later phases): effort and fast-mode pickers; compacting;
+**Not yet** (later phases): a fast-mode picker; compacting;
 steering, editing and branching turns; conversation paging;
 hibernating idle chats on purpose; other agents.
 
-### Model, permissions and context
+### Model, effort, permissions and context
 
 Claude Code advertises its settings as ACP `configOptions` (a `mode` select
 for its permission modes, a `model` select, and others). The daemon stores
-each chat's catalog, the model and mode the chat runs with, and the context
-usage from `usage_update` (migration 6), and answers in the Go shapes:
+each chat's catalog, the model, effort (migration 24) and mode the chat runs
+with, and the context usage from `usage_update` (migration 6), and answers in the Go shapes:
 
-- `POST /api/v1/sessions` takes `model`, `permissionMode` (`default`,
+- `POST /api/v1/sessions` takes `model`, `effort`, `permissionMode` (`default`,
   `accept-edits`, `auto`, `bypass-permissions`) and, Rust-only, `planMode`;
   they are checked against what the agent last offered and applied with
   `session/set_config_option` when it starts.
 - `GET /api/v1/sessions/{id}/conversation/models` and `GET
-  /api/v1/agents/{claude-code,opencode,cursor,grok}/models` (for a new chat, from that
+  /api/v1/agents/{claude-code,codex,opencode,cursor,grok}/models` (for a new chat, from that
   agent's most recently reported catalog): `{models, selected, permissionModes}`;
   `permissionModes` (Rust-only) lists the agent's modes in Go terms.
+  Claude Code's and Codex's models carry `efforts` (the levels the model
+  takes) and, for Codex, `defaultEffort`. An agent's effort option lists only
+  the current model's levels, so our drivers add every model's in
+  `_meta.orc` of the model choices.
 - `PATCH /api/v1/sessions/{id}/conversation/settings` with `model`,
-  `approvalMode`, `planMode`: applied to a running agent at once, otherwise
+  `reasoningEffort` (`default` for the model's own), `approvalMode`,
+  `planMode`: applied to a running agent at once, otherwise
   stored and applied when it next starts (after a restart the resumed agent
   gets the chat's settings back). Plan mode is one of Claude Code's modes,
   so naming an approval mode leaves it unless `planMode: true` is sent too.
   A Cursor or Grok mode that launches differently restarts the agent (see
-  above). Errors: `INVALID_APPROVAL_MODE`, `MODEL_NOT_OFFERED`,
+  above). A new model keeps the effort if it has that level. Errors:
+  `INVALID_APPROVAL_MODE`, `MODEL_NOT_OFFERED`, `EFFORT_NOT_OFFERED`,
   `PERMISSION_MODE_NOT_OFFERED`, `CHAT_SETTINGS_FAILED`, `CHAT_BUSY`,
   `CHAT_RESTART_FAILED`.
 - The conversation snapshot carries `settings` and `usage` (`contextUsed`,
@@ -442,9 +499,8 @@ Go's approval modes map to Claude Code's `default`, `acceptEdits`, `auto`,
 `bypassPermissions` and `plan`; its `dontAsk` has no Go name and is not
 offered. For OpenCode they map to the `orc-*` agents above and its own `plan`
 agent (its `build` and your agents are not offered), shown under the same
-names. Cursor's and Grok's are Go's own (the table above). The slim app's
-composers show the agent (all but Codex run so far; it is listed as coming
-later), model and permission pickers, and a
+names. Codex's, Cursor's and Grok's are Go's own (the tables above). The slim
+app's composers show the agent, model, effort and permission pickers, and a
 ring for the context window that turns amber at 70% and red at 90%.
 
 ### Usage limits
@@ -455,10 +511,16 @@ the Go daemon's `agentaccount` adapter does: it starts `claude
 executable chats use) in the temp folder and sends Claude Code's own
 `get_usage` control request. The CLI reads the limits with its login; the
 daemon never sees a token, and the request costs none. The answer is the Go
-`AgentAccountsResponse` with one account, `device-claude`: `signedIn`,
+`AgentAccountsResponse` with the account `device-claude`: `signedIn`,
 `plan`, and `limits.windows` (`five_hour` "Session (5h)", `seven_day`
 "Weekly", and any `seven_day_opus`, `seven_day_sonnet` or `model:<name>`
 weeks the plan has), each with `usedPercent` and `resetsAt`.
+
+Where Codex is installed, `device-codex` stands beside it, read from a
+`codex app-server` (`account/rateLimits/read`, also free). Its windows are
+`primary` and `secondary`, labelled by their length, which depends on the plan
+(Plus: "Session (5h)" and "Weekly"). A login with an API key has no limits and
+counts as signed out here.
 
 A reading is kept for a minute, and callers that arrive while one is being
 taken share it; `?refresh=true` asks again unless the reading is under ten
@@ -470,8 +532,8 @@ is single-use, and a probe racing a chat's own renewal could sign the user
 out. The next chat renews it. macOS keeps the login in the keychain, which is
 not read, so there this guard does not apply yet.
 
-The sidebar shows the windows above the daemon status: percent used, time to
-reset (the exact time on hover) and a bar that turns amber at 75% and red at
+The sidebar shows the windows of each agent that is signed in, above the daemon
+status: percent used, time to reset (the exact time on hover) and a bar that turns amber at 75% and red at
 100%, as in the main app. It reads them on start, every minute while the
 window is visible and when it comes back into view; the refresh button asks
 again now. Click its heading to fold it to one line, which keeps the percent of
@@ -580,7 +642,7 @@ prompt's first line.
 With `kind: "chat"` (and no `projectId`) a schedule is for plain chats: each
 run starts a plain chat on the daemon's computer (as `POST /sessions` with
 `kind: "chat"` does), or with `sessionId` sends to a plain chat. It has no
-approval or plan mode and runs Claude Code only (`INVALID_PERMISSION_MODE`,
+approval or plan mode and runs Claude Code or Codex only (`INVALID_PERMISSION_MODE`,
 `HARNESS_NOT_SUPPORTED`); its `sessionId` must be a plain chat, and a project's
 schedule cannot target one (`SESSION_PROJECT_MISMATCH`). Every schedule's view
 has `kind`: `chat`, `code` or `bot` (a bot's [routine](#bots)); a plain-chat schedule's `projectId` is `""`.
@@ -939,6 +1001,7 @@ starts.
 | `ORC_DEV_ELECTRON_DIR` | `~/.orc/dev/electron` | Desktop app, development only: the Electron profile |
 | `ORC_CLAUDE_ACP_COMMAND` | unset | Run this program as the chat agent instead of Claude Code (e.g. `fake-acp-agent`) |
 | `ORC_CLAUDE_EXECUTABLE` | `claude` on `PATH`, then `~/.local/bin/claude` | The Claude Code the driver drives |
+| `ORC_CODEX_EXECUTABLE` | `codex` on `PATH`, then its installer's location | The Codex the driver drives (`codex app-server`) |
 | `ORC_OPENCODE_EXECUTABLE` | `opencode` on `PATH`, then `~/.opencode/bin/opencode` | The OpenCode that OpenCode chats run (`opencode acp`) |
 | `ORC_CURSOR_EXECUTABLE` | `cursor-agent` on `PATH`, then its installer's location | The Cursor Agent that Cursor chats run (`cursor-agent acp`) |
 | `ORC_GROK_EXECUTABLE` | `grok` on `PATH`, then `~/.grok/bin/grok` | The Grok Build that Grok chats run (`grok agent stdio`) |
@@ -996,8 +1059,8 @@ daemon ended that way leaves its run file behind: `orcd status` reports it as
 stale, and the next start replaces it. The single-instance lock is released by
 the OS either way.
 
-**Agent processes.** Each chat's agent (`orcd claude-acp`, and
-the Claude Code and tools it starts) runs as one unit:
+**Agent processes.** Each chat's agent (`orcd claude-acp` or `orcd codex-acp`, and
+the Claude Code or Codex and the tools it starts) runs as one unit:
 
 - Windows: inside a job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`,
   started suspended so every descendant joins it. Ending the chat ends the

@@ -667,6 +667,7 @@ mod tests {
             done_at: None,
             ends_at: None,
             model: String::new(),
+            effort: String::new(),
             permission_mode: String::new(),
             config_options: String::new(),
             commands: String::new(),
@@ -683,13 +684,14 @@ mod tests {
             .write(|c| {
                 let mut first = session("p-1", "p", 1);
                 first.model = "opus".into();
+                first.effort = "high".into();
                 first.permission_mode = "plan".into();
                 sessions::insert(c, &first)?;
                 sessions::insert(c, &session("p-2", "p", 2))?;
                 let got = sessions::get(c, "p-1")?.unwrap();
                 assert_eq!(
-                    (got.model.as_str(), got.permission_mode.as_str()),
-                    ("opus", "plan")
+                    [&got.model, &got.effort, &got.permission_mode],
+                    ["opus", "high", "plan"]
                 );
                 assert_eq!(sessions::latest_config_options(c, "claude-code")?, None);
 
@@ -711,6 +713,7 @@ mod tests {
                     &SessionPatch {
                         config_options: Some(r#"[{"id":"newer"}]"#.into()),
                         model: Some("haiku".into()),
+                        effort: Some("low".into()),
                         ..Default::default()
                     },
                     later,
@@ -718,6 +721,7 @@ mod tests {
                 let got = sessions::get(c, "p-1")?.unwrap();
                 assert_eq!((got.context_used, got.context_window), (52_000, 200_000));
                 assert_eq!(got.model, "opus", "untouched by another chat");
+                assert_eq!(got.effort, "high");
                 assert_eq!(
                     sessions::latest_config_options(c, "claude-code")?,
                     Some((r#"[{"id":"newer"}]"#.into(), true)),

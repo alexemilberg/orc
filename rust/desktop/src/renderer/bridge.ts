@@ -100,6 +100,23 @@ function previewBridge(): OrcBridge {
 								],
 							},
 						},
+						{
+							id: "device-codex",
+							provider: "codex",
+							device: true,
+							kind: "subscription",
+							default: true,
+							signedIn: true,
+							loggedIn: true,
+							plan: "plus",
+							limits: {
+								fetchedAt: new Date().toISOString(),
+								windows: [
+									{ id: "primary", label: "Session (5h)", usedPercent: 4, resetsAt: at(3.2), durationMinutes: 300 },
+									{ id: "secondary", label: "Weekly", usedPercent: 31, resetsAt: at(120), durationMinutes: 10080 },
+								],
+							},
+						},
 					],
 				});
 			}

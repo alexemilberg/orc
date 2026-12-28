@@ -6,11 +6,13 @@ export interface Harness {
 	id: string;
 	name: string;
 	available: boolean;
+	/** Whether it can run a plain chat, which needs its coding tools taken away. */
+	plainChats?: boolean;
 }
 
 export const HARNESSES: Harness[] = [
-	{ id: "claude-code", name: "Claude Code", available: true },
-	{ id: "codex", name: "Codex", available: false },
+	{ id: "claude-code", name: "Claude Code", available: true, plainChats: true },
+	{ id: "codex", name: "Codex", available: true, plainChats: true },
 	{ id: "opencode", name: "OpenCode", available: true },
 	{ id: "cursor", name: "Cursor", available: true },
 	{ id: "grok", name: "Grok", available: true },
@@ -20,6 +22,12 @@ export const HARNESSES: Harness[] = [
 export function harnessName(id: string | undefined): string {
 	const harness = id || "claude-code";
 	return HARNESSES.find((h) => h.id === harness)?.name ?? harness;
+}
+
+/** Who answers in a plain chat: "Claude" there, not the coding agent's name. */
+export function plainChatName(id: string | undefined): string {
+	const name = harnessName(id);
+	return name === "Claude Code" ? "Claude" : name;
 }
 
 /** The permission choices to show before the agent has reported its own. */
@@ -67,18 +75,24 @@ export function planChange(settings: TurnSettings, on: boolean): TurnSettings {
 	return { approvalMode: selectedApproval(settings), planMode: on };
 }
 
+/** Whether the row is the agent's "Default", rather than a named model it starts with (Codex). */
+function isDefaultChoice(model: ChatModel | undefined): boolean {
+	return model?.id === "default";
+}
+
 /**
  * The model a default choice stands for, from its description ("Opus 5.5 ·
  * Best for everyday, complex tasks" → "Opus 5.5"), if it says.
  */
 export function defaultResolvesTo(model: ChatModel | undefined): string | undefined {
+	if (!isDefaultChoice(model)) return undefined;
 	const lead = model?.description?.split(" · ")[0]?.trim();
 	return lead || undefined;
 }
 
 /** A model row's name: the default row reads "Default", the others their name. */
 export function modelRowLabel(model: ChatModel): string {
-	return model.default ? "Default" : model.displayName;
+	return isDefaultChoice(model) ? "Default" : model.displayName;
 }
 
 /**
@@ -88,14 +102,53 @@ export function modelRowLabel(model: ChatModel): string {
 export function modelLabel(models: ChatModel[], selected: string | undefined): string {
 	const chosen = selected ? models.find((m) => m.id === selected) : models.find((m) => m.default);
 	if (!chosen) return selected ?? "Default model";
-	if (chosen.default) return defaultResolvesTo(chosen) ?? chosen.displayName;
-	return chosen.displayName;
+	return defaultResolvesTo(chosen) ?? chosen.displayName;
+}
+
+/** The model `settings` runs with: the one picked, else the agent's default. */
+function chosenModel(models: ChatModel[], settings: TurnSettings): ChatModel | undefined {
+	return settings.model ? models.find((m) => m.id === settings.model) : models.find((m) => m.default);
+}
+
+const EFFORT_NAMES: Record<string, string> = { xhigh: "Extra high" };
+
+/** An effort level's name; one we don't know is shown as the agent names it. */
+export function effortLabel(level: string): string {
+	return EFFORT_NAMES[level] ?? level.charAt(0).toUpperCase() + level.slice(1);
+}
+
+/** What the effort picker shows; null when the model has no levels (or they are not known). */
+export interface EffortChoices {
+	/** From the least effort to the most. */
+	levels: string[];
+	/** The level it runs with; null for a default the agent does not name. */
+	current: string | null;
+	/** Whether `current` is only the default, not a level picked over it. */
+	isDefault: boolean;
+}
+
+export function effortChoices(models: ChatModel[], settings: TurnSettings): EffortChoices | null {
+	const model = chosenModel(models, settings);
+	const efforts = model?.efforts ?? [];
+	if (efforts.length === 0) return null;
+	const defaultLevel = model?.defaultEffort && efforts.includes(model.defaultEffort) ? model.defaultEffort : undefined;
+	const picked = efforts.find((level) => level === settings.reasoningEffort);
+	const current = picked ?? defaultLevel ?? null;
+	return { levels: efforts, current, isDefault: current === (defaultLevel ?? null) };
+}
+
+/** The settings change for picking a model: an effort it doesn't have goes back to its default. */
+export function modelChange(model: ChatModel, settings: TurnSettings): TurnSettings {
+	const { reasoningEffort } = settings;
+	if (!reasoningEffort || !model.efforts || model.efforts.includes(reasoningEffort)) return { model: model.id };
+	return { model: model.id, reasoningEffort: undefined };
 }
 
 /** What a new chat sends from the picker's settings (the spawn request's names). */
 export function startSettings(settings: TurnSettings): StartSettings {
 	const out: StartSettings = {};
 	if (settings.model) out.model = settings.model;
+	if (settings.reasoningEffort && settings.reasoningEffort !== "default") out.effort = settings.reasoningEffort;
 	if (settings.approvalMode) out.permissionMode = settings.approvalMode;
 	if (settings.planMode) out.planMode = true;
 	return out;

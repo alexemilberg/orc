@@ -46,7 +46,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{commands, diff_stats, file_diff, plugins};
 use tokio::task::{JoinError, JoinHandle};
 
-use crate::agent::Harness;
+use crate::agent::{Harness, supports_effort};
 use crate::envelope::ApiError;
 use crate::settings::{self, Answers, Change};
 
@@ -388,7 +388,7 @@ impl Actor {
         self.provider_session = provider_session.clone();
         self.catalog = catalog;
         self.apply_stored_settings().await;
-        let (stored, model, mode) = self.settings_row();
+        let row = self.settings_row();
         let id = self.session_id.clone();
         let queued: Vec<String> = self.queue.iter().map(|(turn, _)| turn.clone()).collect();
         self.commit(move |c| {
@@ -426,10 +426,7 @@ impl Actor {
                     activity_state: Some(activity::IDLE.into()),
                     provision_error: Some(String::new()),
                     hibernated: Some(false),
-                    config_options: stored,
-                    model,
-                    permission_mode: mode,
-                    ..Default::default()
+                    ..row
                 },
                 now,
             )
@@ -559,6 +556,7 @@ impl Actor {
                 &id,
                 &SessionPatch {
                     model: change.model,
+                    effort: change.effort,
                     permission_mode: change.mode,
                     activity_state: Some(activity::STARTING.into()),
                     ..Default::default()
@@ -719,40 +717,32 @@ impl Actor {
         )
     }
 
-    /// The catalog, model and mode to store, from what the agent reported.
-    /// Without a catalog the stored (wanted) values stay as they are.
-    fn settings_row(&self) -> (Option<String>, Option<String>, Option<String>) {
+    /// The catalog, model, effort and mode to store, from what the agent
+    /// reported. Without a catalog the stored (wanted) values stay as they are.
+    fn settings_row(&self) -> SessionPatch {
         if self.catalog.is_empty() {
-            return (None, None, None);
+            return SessionPatch::default();
         }
-        (
-            Some(settings::to_stored(&self.catalog)),
-            settings::current(&self.catalog, "model").map(str::to_string),
-            self.chat_mode(),
-        )
+        let current = |kind| settings::current(&self.catalog, kind).map(str::to_string);
+        SessionPatch {
+            config_options: Some(settings::to_stored(&self.catalog)),
+            model: current("model"),
+            // A model without effort levels has none.
+            effort: supports_effort(self.harness)
+                .then(|| current(settings::EFFORT).unwrap_or_default()),
+            permission_mode: self.chat_mode(),
+            ..Default::default()
+        }
     }
 
     async fn save_settings(&mut self) {
-        let (stored, model, mode) = self.settings_row();
-        if let Some(mode) = &mode {
+        let row = self.settings_row();
+        if let Some(mode) = &row.permission_mode {
             self.mode = mode.clone();
         }
         let id = self.session_id.clone();
-        self.commit(move |c| {
-            sessions::update(
-                c,
-                &id,
-                &SessionPatch {
-                    config_options: stored,
-                    model,
-                    permission_mode: mode,
-                    ..Default::default()
-                },
-                Utc::now(),
-            )
-            .map(|_| ())
-        })
-        .await;
+        self.commit(move |c| sessions::update(c, &id, &row, Utc::now()).map(|_| ()))
+            .await;
     }
 
     /// The addresses the user wrote in this chat, for an agent that reopens it.
@@ -768,16 +758,12 @@ impl Actor {
         }
     }
 
-    /// Gives a freshly opened agent the chat's model and mode, where they
+    /// Gives a freshly opened agent the chat's model, effort and mode, where they
     /// differ from its own and it offers them. A value it does not offer is
     /// dropped: the chat then shows what the agent actually runs.
     async fn apply_stored_settings(&mut self) {
         let id = self.session_id.clone();
-        let (model, mode) = match self
-            .store
-            .read(move |c| Ok(sessions::get(c, &id)?.map(|s| (s.model, s.permission_mode))))
-            .await
-        {
+        let wanted = match self.store.read(move |c| sessions::get(c, &id)).await {
             Ok(Some(wanted)) => wanted,
             Ok(None) => return,
             Err(err) => {
@@ -785,11 +771,16 @@ impl Actor {
                 return;
             }
         };
-        let agent_mode = settings::agent_mode(self.harness, &mode)
+        let agent_mode = settings::agent_mode(self.harness, &wanted.permission_mode)
             .unwrap_or_default()
             .to_string();
-        self.mode = mode;
-        for (kind, value) in [("model", model), ("mode", agent_mode)] {
+        self.mode = wanted.permission_mode;
+        // The model first: it decides which efforts and modes there are.
+        for (kind, value) in [
+            ("model", wanted.model),
+            (settings::EFFORT, wanted.effort),
+            ("mode", agent_mode),
+        ] {
             if value.is_empty()
                 || settings::current(&self.catalog, kind) == Some(value.as_str())
                 || !settings::offers(&self.catalog, kind, &value)
@@ -802,7 +793,7 @@ impl Actor {
         }
     }
 
-    /// Sets the agent's `kind` option (`model` or `mode`) and records the
+    /// Sets the agent's `kind` option (see [`settings::find`]) and records the
     /// catalog it answers. `Ok(false)` when the agent has no such option.
     async fn set_option(&mut self, kind: &str, value: &str) -> Result<bool, AcpError> {
         let Some(option_id) = settings::find(&self.catalog, kind).map(|o| o.id.clone()) else {
@@ -832,12 +823,27 @@ impl Actor {
             )
         };
         let mut result = Ok(());
-        for (kind, value) in [("model", change.model), ("mode", change.mode)] {
+        for (kind, value) in [
+            ("model", change.model),
+            (settings::EFFORT, change.effort),
+            ("mode", change.mode),
+        ] {
             let Some(value) = value else { continue };
-            let offered = if kind == "model" {
-                settings::offers(&self.catalog, kind, &value)
-            } else {
+            if kind == settings::EFFORT {
+                let has_levels = settings::find(&self.catalog, kind).is_some();
+                // The only effort of a model without levels.
+                if !has_levels && value == "default" {
+                    continue;
+                }
+                if !has_levels || !settings::offers(&self.catalog, kind, &value) {
+                    result = Err(settings::effort_not_offered(&value));
+                    break;
+                }
+            }
+            let offered = if kind == "mode" {
                 settings::offers_mode(self.harness, &self.catalog, &value)
+            } else {
+                settings::offers(&self.catalog, kind, &value)
             };
             if !offered {
                 result = Err(ApiError::bad_request(

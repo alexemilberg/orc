@@ -7,6 +7,7 @@
 //! orcd token create <name> | list | revoke <name>  device tokens for other computers
 //! orcd version
 //! orcd claude-acp                                  Claude Code as an ACP agent on stdio
+//! orcd codex-acp                                   Codex as an ACP agent on stdio
 //! orcd mcp                                         orc's tools for a chat's agent (MCP on stdio)
 //! orcd move-home                                   move state from ~/.ao/rust to ~/.orc
 //! ```
@@ -64,6 +65,9 @@ enum Command {
     /// Serve Claude Code as an ACP agent on stdin and stdout (what the
     /// daemon runs for a Claude Code chat).
     ClaudeAcp,
+    /// Serve Codex as an ACP agent on stdin and stdout (what the daemon runs
+    /// for a Codex chat).
+    CodexAcp,
     /// Serve orc's tools to a chat's agent as an MCP server on stdin and
     /// stdout (what the daemon has the agent start).
     Mcp,
@@ -148,7 +152,8 @@ fn main() -> ExitCode {
         Command::Serve(args) => serve(args),
         Command::Status => status(),
         Command::Token { command } => token(command),
-        Command::ClaudeAcp => claude_acp(),
+        Command::ClaudeAcp => serve_acp(orc_claude::run_stdio()),
+        Command::CodexAcp => serve_acp(orc_codex::run_stdio()),
         Command::Mcp => mcp::run(),
         Command::MoveHome => move_home(),
         Command::Version => {
@@ -270,7 +275,7 @@ fn format_time(at: chrono::DateTime<chrono::Utc>) -> String {
     at.format("%Y-%m-%d %H:%M UTC").to_string()
 }
 
-fn claude_acp() -> Result<ExitCode> {
+fn serve_acp(agent: impl Future<Output = std::io::Result<()>>) -> Result<ExitCode> {
     // stdout carries the protocol; logs go to stderr, where the daemon keeps
     // the last lines for its error messages.
     tracing_subscriber::fmt()
@@ -281,9 +286,11 @@ fn claude_acp() -> Result<ExitCode> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
         )
         .init();
-    runtime()?
-        .block_on(orc_claude::run_stdio())
-        .context("serve ACP")?;
+    let runtime = runtime()?;
+    let served = runtime.block_on(agent);
+    // A read of stdin may still be waiting; an agent that gave up must not.
+    runtime.shutdown_background();
+    served.context("serve ACP")?;
     Ok(ExitCode::SUCCESS)
 }
 

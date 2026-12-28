@@ -65,6 +65,9 @@ pub struct SessionRecord {
     /// empty for the agent's default. Chosen by the user, or what the agent
     /// last reported.
     pub model: String,
+    /// The model's effort level, as the agent names it (`high`, ...); empty
+    /// for the agent's default. Chosen or reported as `model` is.
+    pub effort: String,
     /// The agent's permission mode id (`default`, `acceptEdits`, `plan`, ...);
     /// empty for the agent's default.
     pub permission_mode: String,
@@ -106,6 +109,7 @@ pub struct SessionPatch {
     pub workspace_state: Option<String>,
     pub workspace_note: Option<String>,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub permission_mode: Option<String>,
     pub config_options: Option<String>,
     pub context_used: Option<i64>,
@@ -119,10 +123,10 @@ pub fn insert(conn: &Connection, s: &SessionRecord) -> Result<()> {
              workspace_path, branch, base_ref, base_sha, workspace_kind, workspace_state,
              workspace_note, activity_state, is_terminated, provider_session_id, provision_error,
              last_turn_error, latest_sequence, created_at, updated_at, last_activity_at,
-             model, permission_mode, config_options, context_used, context_window, commands, commands_at, instructions)
+             model, permission_mode, config_options, context_used, context_window, commands, commands_at, instructions, effort)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
              ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28,
-             CASE WHEN ?28 = '' THEN '' ELSE ?21 END, ?29)",
+             CASE WHEN ?28 = '' THEN '' ELSE ?21 END, ?29, ?30)",
         params![
             s.id,
             s.project_id,
@@ -153,6 +157,7 @@ pub fn insert(conn: &Connection, s: &SessionRecord) -> Result<()> {
             s.context_window,
             s.commands,
             s.instructions,
+            s.effort,
         ],
     )
     .context("insert session")?;
@@ -226,6 +231,7 @@ pub fn update(
              done_at             = CASE WHEN ?22 IS NULL THEN done_at WHEN ?22 THEN COALESCE(done_at, ?8) ELSE NULL END,
              ends_at             = CASE WHEN ?23 IS NULL THEN ends_at ELSE ?24 END,
              instructions        = COALESCE(?25, instructions),
+             effort              = COALESCE(?26, effort),
              last_activity_at    = CASE WHEN ?3 IS NOT NULL AND ?3 != activity_state THEN ?8 ELSE last_activity_at END,
              updated_at          = ?8
          WHERE id = ?1",
@@ -255,6 +261,7 @@ pub fn update(
             patch.ends_at.map(|_| true),
             patch.ends_at.flatten().map(format_time),
             patch.instructions,
+            patch.effort,
         ],
     )
     .context("update session")?;
@@ -428,6 +435,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<SessionRecord> {
             .map(parse_time)
             .transpose()?,
         model: row.get("model")?,
+        effort: row.get("effort")?,
         permission_mode: row.get("permission_mode")?,
         config_options: row.get("config_options")?,
         context_used: row.get("context_used")?,

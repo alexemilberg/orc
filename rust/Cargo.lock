@@ -1330,6 +1330,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "orc-codex"
+version = "0.41.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "orc-daemon"
 version = "0.41.0"
 dependencies = [
@@ -1389,6 +1399,7 @@ dependencies = [
  "chrono",
  "clap",
  "orc-claude",
+ "orc-codex",
  "orc-daemon",
  "orc-store",
  "reqwest",

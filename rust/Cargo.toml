@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 orc-acp = { path = "crates/orc-acp" }
 orc-claude = { path = "crates/orc-claude" }
+orc-codex = { path = "crates/orc-codex" }
 orc-daemon = { path = "crates/orc-daemon" }
 orc-store = { path = "crates/orc-store" }
 

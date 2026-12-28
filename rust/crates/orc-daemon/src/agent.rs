@@ -13,6 +13,12 @@
 //! `PATH`, else `~/.local/bin/claude`. Its login is the user's; the daemon
 //! stores none.
 //!
+//! Codex ([`Harness::Codex`]) speaks no ACP either: `orcd codex-acp` (the
+//! `orc-codex` crate) drives the user's own `codex app-server`
+//! (`CODEX_EXECUTABLE`): `codex_executable` (env `ORC_CODEX_EXECUTABLE`), else
+//! `codex` on `PATH`, else where its installer puts it. It takes the chat's
+//! permission mode with every turn, so no change restarts it.
+//!
 //! The others speak ACP themselves; the daemon runs the user's own binary
 //! (its `ORC_*_EXECUTABLE`, else on `PATH`, else where its installer puts
 //! it) and never downloads or substitutes one:
@@ -40,6 +46,8 @@ use crate::settings::{self, Launch};
 
 /// Claude Code's harness id.
 pub const HARNESS_CLAUDE_CODE: &str = "claude-code";
+/// Codex's harness id.
+pub const HARNESS_CODEX: &str = "codex";
 /// OpenCode's harness id.
 pub const HARNESS_OPENCODE: &str = "opencode";
 /// Cursor's harness id.
@@ -51,6 +59,7 @@ pub const HARNESS_GROK: &str = "grok";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Harness {
     ClaudeCode,
+    Codex,
     OpenCode,
     Cursor,
     Grok,
@@ -58,8 +67,9 @@ pub enum Harness {
 
 impl Harness {
     /// Every supported harness, in the order pickers list them.
-    pub const ALL: [Harness; 4] = [
+    pub const ALL: [Harness; 5] = [
         Harness::ClaudeCode,
+        Harness::Codex,
         Harness::OpenCode,
         Harness::Cursor,
         Harness::Grok,
@@ -69,6 +79,7 @@ impl Harness {
     pub fn id(self) -> &'static str {
         match self {
             Harness::ClaudeCode => HARNESS_CLAUDE_CODE,
+            Harness::Codex => HARNESS_CODEX,
             Harness::OpenCode => HARNESS_OPENCODE,
             Harness::Cursor => HARNESS_CURSOR,
             Harness::Grok => HARNESS_GROK,
@@ -108,8 +119,10 @@ pub struct AgentSettings {
     /// `CLAUDE_CONFIG_DIR`). `None`: Claude Code's own choice, `~/.claude`
     /// unless `CLAUDE_CONFIG_DIR` is set. Chats do not use it.
     pub claude_config_dir: Option<PathBuf>,
-    /// The `orcd` binary that serves `claude-acp` (the running one when unset).
+    /// The `orcd` binary that serves `claude-acp` and `codex-acp` (the running one when unset).
     pub orcd_executable: Option<PathBuf>,
+    /// The user's Codex (env `ORC_CODEX_EXECUTABLE`).
+    pub codex_executable: Option<PathBuf>,
     /// The user's OpenCode (env `ORC_OPENCODE_EXECUTABLE`).
     pub opencode_executable: Option<PathBuf>,
     /// The user's Cursor Agent (env `ORC_CURSOR_EXECUTABLE`).
@@ -122,7 +135,7 @@ pub struct AgentSettings {
 
 impl AgentSettings {
     /// Reads `ORC_CLAUDE_ACP_COMMAND`, `ORC_CLAUDE_EXECUTABLE`,
-    /// `ORC_OPENCODE_EXECUTABLE`, `ORC_CURSOR_EXECUTABLE` and
+    /// `ORC_CODEX_EXECUTABLE`, `ORC_OPENCODE_EXECUTABLE`, `ORC_CURSOR_EXECUTABLE` and
     /// `ORC_GROK_EXECUTABLE`.
     pub fn from_env() -> Self {
         let path = |key: &str| {
@@ -135,6 +148,7 @@ impl AgentSettings {
             claude_executable: path("ORC_CLAUDE_EXECUTABLE"),
             claude_config_dir: None,
             orcd_executable: None,
+            codex_executable: path("ORC_CODEX_EXECUTABLE"),
             opencode_executable: path("ORC_OPENCODE_EXECUTABLE"),
             cursor_executable: path("ORC_CURSOR_EXECUTABLE"),
             grok_executable: path("ORC_GROK_EXECUTABLE"),
@@ -148,6 +162,7 @@ impl AgentSettings {
         let launch = settings::launch(harness, mode);
         match harness {
             Harness::ClaudeCode => self.claude_launch(cwd),
+            Harness::Codex => self.codex_launch(cwd),
             Harness::OpenCode => self.opencode_launch(cwd),
             Harness::Cursor => {
                 let mut args = match launch {
@@ -182,6 +197,41 @@ impl AgentSettings {
             env: self.env.clone(),
             cwd: cwd.to_path_buf(),
         })
+    }
+
+    /// `orcd codex-acp`, told where the user's Codex is.
+    fn codex_launch(&self, cwd: &Path) -> Result<LaunchSpec, String> {
+        let codex = self.codex_executable()?;
+        let codex = codex.to_string_lossy().into_owned();
+        let mut env = vec![("CODEX_EXECUTABLE".to_string(), codex)];
+        env.extend(self.env.iter().cloned());
+        Ok(LaunchSpec {
+            program: self.orcd()?,
+            args: vec![OsString::from("codex-acp")],
+            env,
+            cwd: cwd.to_path_buf(),
+        })
+    }
+
+    /// The user's own Codex: `codex_executable`, else `codex` on `PATH`,
+    /// else where its installer puts it.
+    pub fn codex_executable(&self) -> Result<PathBuf, String> {
+        let installed = std::env::home_dir().map(|home| {
+            if cfg!(windows) {
+                ["AppData", "Local", "Programs", "OpenAI", "Codex", "bin"]
+                    .iter()
+                    .fold(home, |path, part| path.join(part))
+                    .join("codex.exe")
+            } else {
+                home.join(".local").join("bin").join("codex")
+            }
+        });
+        user_binary(
+            self.codex_executable.as_ref(),
+            "codex",
+            installed,
+            "Codex is not installed. Install it and run `codex login`, or set ORC_CODEX_EXECUTABLE.",
+        )
     }
 
     /// The user's own Cursor Agent: `cursor_executable`, else `cursor-agent`
@@ -231,9 +281,20 @@ pub fn session_meta(harness: Harness, mode: &str, files: &Path) -> Option<Value>
 }
 
 /// Whether plain chats (no project, no coding tools) can run on `harness`.
-/// Only our own Claude Code driver can take its coding tools away; the others
+/// Only our own drivers can take the coding tools away; the other agents
 /// would still edit files and run commands.
 pub fn supports_chat(harness: Harness) -> bool {
+    matches!(harness, Harness::ClaudeCode | Harness::Codex)
+}
+
+/// Whether the chat's effort can be picked: where our own drivers say which
+/// levels each model has.
+pub fn supports_effort(harness: Harness) -> bool {
+    matches!(harness, Harness::ClaudeCode | Harness::Codex)
+}
+
+/// Whether bots can: so far only on our Claude Code driver.
+pub fn supports_bot(harness: Harness) -> bool {
     harness == Harness::ClaudeCode
 }
 
@@ -241,7 +302,8 @@ pub fn supports_chat(harness: Harness) -> bool {
 /// `session/resume`: `_meta.orc.profile = "chat"` makes our Claude Code
 /// driver start Claude Code with web search, web fetch and reading attached
 /// files (`files`) as its only tools and a chat system prompt (see
-/// `orc_claude::cli::Profile`).
+/// `orc_claude::cli::Profile`), and our Codex driver do the same for Codex
+/// (see `orc_codex::chat`).
 pub fn chat_session_meta(harness: Harness, files: &Path) -> Option<Value> {
     supports_chat(harness).then(|| json!({ "orc": { "profile": "chat", "filesDir": files } }))
 }
@@ -259,7 +321,7 @@ pub fn bot_session_meta(
     reading: &[String],
     guard_pages: bool,
 ) -> Option<Value> {
-    supports_chat(harness).then(|| {
+    supports_bot(harness).then(|| {
         json!({ "orc": {
             "profile": profile,
             "filesDir": files,
@@ -493,9 +555,13 @@ mod tests {
     #[test]
     fn harness_ids() {
         assert_eq!(Harness::parse("opencode"), Some(Harness::OpenCode));
-        assert_eq!(Harness::parse("codex"), None);
+        assert_eq!(Harness::parse("codex"), Some(Harness::Codex));
+        assert_eq!(Harness::parse("aider"), None);
         assert_eq!(Harness::of_record(""), Harness::ClaudeCode);
-        assert_eq!(Harness::supported(), "claude-code, opencode, cursor, grok");
+        assert_eq!(
+            Harness::supported(),
+            "claude-code, codex, opencode, cursor, grok"
+        );
     }
 
     #[test]

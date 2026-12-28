@@ -74,8 +74,8 @@ import {
 import { ChatInspector } from "./ChatInspector";
 import { useEdgePeek } from "./EdgePeek";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { harnessName } from "../lib/composer-settings";
-import { AgentModelPicker, PermissionPicker, PlanPill } from "./ComposerSettings";
+import { harnessName, plainChatName } from "../lib/composer-settings";
+import { AgentModelPicker, EffortPicker, PermissionPicker, PlanPill } from "./ComposerSettings";
 import { MessageFiles, useAttachments } from "./Attachments";
 import { MessageImages, rememberSentImages } from "./ChatImages";
 import { ContextMeter } from "./ContextMeter";
@@ -112,7 +112,7 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 	const asleep = controller === "hibernated" || controller === "stopped";
 	const hasHistory = (conversation?.messages.length ?? 0) > 1;
 	// A plain chat is Claude, not the coding agent.
-	const agentName = isPlainChat(session) ? "Claude" : harnessName(session.harness);
+	const agentName = isPlainChat(session) ? plainChatName(session.harness) : harnessName(session.harness);
 	const placeholder = asleep
 		? "Send a message to resume this chat"
 		: busy
@@ -903,6 +903,7 @@ export function Composer({
 							<div className="flex min-w-0 items-center gap-1">
 								{attachments.button}
 								<AgentModelPicker harness={harness || undefined} catalog={catalog} settings={settings} onChange={(change) => void changeSettings(change)} disabled={!online} />
+								<EffortPicker catalog={catalog} settings={settings} onChange={(change) => void changeSettings(change)} disabled={!online} />
 							</div>
 						) : (
 							<span />

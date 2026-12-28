@@ -510,7 +510,10 @@ fn check_plain_agent(s: &Schedule) -> Result<(), ApiError> {
     if !s.harness.is_empty() && !agent::supports_chat(harness) {
         return Err(ApiError::bad_request(
             "HARNESS_NOT_SUPPORTED",
-            format!("Plain chats run on Claude Code for now, not {}.", s.harness),
+            format!(
+                "Plain chats run on Claude Code or Codex, not {}.",
+                s.harness
+            ),
         ));
     }
     if !s.permission_mode.is_empty() || s.plan_mode {

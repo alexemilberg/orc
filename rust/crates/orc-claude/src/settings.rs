@@ -245,6 +245,8 @@ impl Settings {
                 if let Some(d) = description {
                     choice["description"] = json!(d);
                 }
+                // The effort option below is the current model's only.
+                choice["_meta"] = json!({ "orc": { "efforts": m.effort_levels } });
                 choice
             })
             .collect();
@@ -438,6 +440,12 @@ mod tests {
         );
         let options = s.config_options();
         assert_eq!(options[2]["id"], "effort");
+        let models = &options[1]["options"];
+        assert_eq!(
+            models[0]["_meta"]["orc"]["efforts"],
+            json!(["low", "x_high"])
+        );
+        assert_eq!(models[1]["_meta"]["orc"]["efforts"], json!([]));
         assert_eq!(options[2]["category"], "thought_level");
         assert_eq!(options[2]["options"][2]["name"], "X High");
         assert_eq!(options[3]["id"], "fast");

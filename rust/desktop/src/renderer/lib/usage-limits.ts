@@ -34,14 +34,14 @@ export function formatResetTime(resetsAt: string, now: Date, locale?: string): s
 	return sameDay ? `today ${time}` : `${at.toLocaleDateString(locale, { weekday: "short" })} ${time}`;
 }
 
-/** Claude's plan as people write it: "pro" → "Pro", "max" → "Max". */
+/** A plan as people write it: "pro" → "Pro", "max" → "Max". */
 export function planLabel(plan: string | undefined): string | null {
 	const p = plan?.trim();
 	if (!p) return null;
 	return p.charAt(0).toUpperCase() + p.slice(1);
 }
 
-/** What the sidebar shows for the device account. */
+/** What the sidebar shows for one agent's login. */
 export type UsageView =
 	| { kind: "loading" }
 	| { kind: "message"; text: string; detail?: string }
@@ -76,4 +76,29 @@ export function usageView(account: AgentAccount | null | undefined, failed: stri
 	if (!account.signedIn) return { kind: "message", text: "Sign in to Claude Code to see limits", detail: account.problem };
 	if (account.problem) return { kind: "message", text: "Limits unavailable", detail: account.problem };
 	return { kind: "message", text: "No usage limits on this plan" };
+}
+
+/** One agent's part of the usage meters. */
+export interface UsageGroup {
+	provider: AgentAccount["provider"];
+	/** "Claude", or "Claude Pro" once the plan is known. */
+	name: string;
+	view: UsageView;
+}
+
+const PROVIDERS: Record<AgentAccount["provider"], string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
+
+/**
+ * The agents to show: those signed in, in the daemon's order. With none,
+ * Claude alone, whose view then says what is missing.
+ */
+export function usageGroups(accounts: readonly AgentAccount[] | null, failed: string | null): UsageGroup[] {
+	const signedIn = accounts?.filter((a) => a.signedIn) ?? [];
+	const shown = signedIn.length > 0 ? signedIn : [accounts?.find((a) => a.provider === "claude")];
+	return shown.map((account) => {
+		const view = usageView(account, failed);
+		const provider = account?.provider ?? "claude";
+		const plan = view.kind === "limits" ? view.plan : null;
+		return { provider, name: plan ? `${PROVIDERS[provider]} ${plan}` : PROVIDERS[provider], view };
+	});
 }
