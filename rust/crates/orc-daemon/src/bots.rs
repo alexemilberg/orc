@@ -33,13 +33,15 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::agent::Harness;
+use crate::agent::{self, Harness};
 use crate::attachments::Outgoing;
 use crate::chat::new_id;
 use crate::envelope::ApiError;
 use crate::projects::MAX_DISPLAY_NAME_LEN;
 use crate::sent;
-use crate::sessions::{Kind, NewSession, SendInput, Sessions, activity_view, session_view};
+use crate::sessions::{
+    Kind, NewSession, SendInput, Sessions, activity_view, session_view, unknown_harness,
+};
 
 /// How many tasks a bot can have under way at once.
 pub const MAX_RUNNING_TASKS: i64 = 3;
@@ -93,9 +95,15 @@ pub struct BotInput {
     pub color: Option<String>,
     #[serde(default)]
     pub shape: Option<String>,
+    /// The agent it and its tasks run on (Claude Code if left out). Only when
+    /// it is made: the conversation is that agent's.
+    #[serde(default)]
+    pub harness: Option<String>,
     /// Only when it is made; later through the session's settings.
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
     #[serde(default)]
     pub pinned: Option<bool>,
     /// The last conversation item the user has seen.
@@ -390,7 +398,16 @@ impl Bots {
 
     /// A new bot. Its agent starts with the first message.
     pub async fn create(&self, input: BotInput) -> Result<Value, ApiError> {
-        let harness = Harness::ClaudeCode;
+        let harness = match input.harness.as_deref().map(str::trim) {
+            None | Some("") => Harness::ClaudeCode,
+            Some(h) => Harness::parse(h).ok_or_else(|| unknown_harness(h, false))?,
+        };
+        if !agent::supports_bot(harness) {
+            return Err(ApiError::bad_request(
+                "HARNESS_NOT_SUPPORTED",
+                format!("Bots run on Claude Code or Codex, not {}.", harness.id()),
+            ));
+        }
         let mut bot = BotRecord {
             id: String::new(),
             role: String::new(),
@@ -405,7 +422,7 @@ impl Bots {
         apply(&mut bot, &mut name, &input)?;
         let (model, effort) = self
             .sessions
-            .offered_model(harness, input.model, None)
+            .offered_model(harness, input.model, input.effort)
             .await?;
         let new = NewSession {
             kind: Kind::Bot,

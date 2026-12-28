@@ -286,7 +286,7 @@ fn not_found() -> ApiError {
 }
 
 /// `UNKNOWN_HARNESS`: 404 for a path segment, 400 for a request field.
-fn unknown_harness(id: &str, in_path: bool) -> ApiError {
+pub(crate) fn unknown_harness(id: &str, in_path: bool) -> ApiError {
     let message = format!(
         "Unknown agent {id:?}: supported agents are {}.",
         Harness::supported()

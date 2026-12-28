@@ -29,6 +29,13 @@ export interface BotFields {
 	shape: string;
 }
 
+/** What a new bot runs on. The agent stays; the model and effort can be changed later. */
+export interface BotAgent {
+	harness: string;
+	model?: string;
+	effort?: string;
+}
+
 /** A bot as the daemon answers it; `id` is its session's, and qualified here. */
 export interface Bot extends BotFields {
 	id: string;

@@ -6,7 +6,7 @@ export interface Harness {
 	id: string;
 	name: string;
 	available: boolean;
-	/** Whether it can run a plain chat, which needs its coding tools taken away. */
+	/** Whether it can run a plain chat or a bot, which needs its coding tools taken away. */
 	plainChats?: boolean;
 }
 

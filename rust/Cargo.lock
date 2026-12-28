@@ -1333,6 +1333,7 @@ dependencies = [
 name = "orc-codex"
 version = "0.42.0"
 dependencies = [
+ "orc-claude",
  "serde_json",
  "tempfile",
  "tokio",

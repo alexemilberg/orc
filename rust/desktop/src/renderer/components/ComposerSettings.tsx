@@ -55,7 +55,7 @@ const RAIL_ITEM_CLASS = cn(
  * The agent and its model. The menu opens with a rail of agents (one that
  * can't run yet says "Coming later"), then the models. The rail
  * picks the agent only for a chat not started yet (`onHarnessChange`). A plain chat's
- * (`plain`) lists only the agents that can run one.
+ * or bot's (`plain`) lists only the agents that can run one.
  */
 export function AgentModelPicker({
 	harness = "claude-code",

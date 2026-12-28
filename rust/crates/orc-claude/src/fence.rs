@@ -49,7 +49,7 @@ fn stays_below(pattern: &str) -> bool {
 /// below it, also once links are followed. It need not exist yet. The names
 /// are compared first, so a path elsewhere (a network share, say) is not even
 /// looked up.
-fn within(path: &str, home: &Path, dir: &Path) -> bool {
+pub fn within(path: &str, home: &Path, dir: &Path) -> bool {
     if !is_literal(path) {
         return false;
     }

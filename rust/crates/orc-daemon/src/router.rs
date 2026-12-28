@@ -49,7 +49,7 @@ pub struct DaemonInfo {
 
 /// `DaemonInfo::features`: `POST /sessions` takes the first message's images and files.
 /// `bots`: there is a `/bots`.
-pub const FEATURES: &[&str] = &["firstMessageAttachments", "bots"];
+pub const FEATURES: &[&str] = &["firstMessageAttachments", "bots", "botHarness"];
 
 /// Becomes `true` when the daemon starts shutting down. Long-lived responses
 /// (the event stream) end on it, so they do not hold the shutdown open.

@@ -20,7 +20,8 @@ import type {
 } from "../../shared/bridge";
 import { LOCAL_DAEMON, qualify, splitQualified } from "../../shared/daemon-ids";
 import { getBridge } from "../bridge";
-import type { Bot, BotFields, BotGrant, BotMemory, BotPlugin, BotTask } from "./bots";
+import { harnessName } from "./composer-settings";
+import type { Bot, BotAgent, BotFields, BotGrant, BotMemory, BotPlugin, BotTask } from "./bots";
 import { localTimezone, type Schedule, type ScheduleFields, type ScheduleRun } from "./schedules";
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; error: ApiErrorBody };
@@ -237,7 +238,18 @@ export const api = {
 	/** Every bot on a daemon. One from before bots answers 404. */
 	listBots: async (daemonId: string) => map(await call<{ bots: Bot[] }>(daemonId, "GET", "/api/v1/bots"), (d) => ({ bots: (d.bots ?? []).map((b) => qualifyBot(daemonId, b)) })),
 	/** Makes a bot on `daemonId`'s computer, where it lives. Talk to it with the calls for chats. */
-	createBot: async (daemonId: string, fields: BotFields) => map(await call<{ bot: Bot }>(daemonId, "POST", "/api/v1/bots", fields), (d) => ({ bot: qualifyBot(daemonId, d.bot) })),
+	createBot: async (daemonId: string, fields: BotFields & BotAgent) => {
+		// An older daemon would make a Claude Code bot of it without a word.
+		if (fields.harness !== "claude-code") {
+			const res = await call<DaemonDetails>(daemonId, "GET", "/api/v1/daemon");
+			if (!res.ok) return res;
+			if (!res.data.features?.includes("botHarness")) {
+				const message = `This server's orc is too old for a bot on ${harnessName(fields.harness)}. Update it, or pick Claude Code.`;
+				return { ok: false as const, status: 501, error: { error: "not_supported", code: "NOT_SUPPORTED", message } };
+			}
+		}
+		return map(await call<{ bot: Bot }>(daemonId, "POST", "/api/v1/bots", fields), (d) => ({ bot: qualifyBot(daemonId, d.bot) }));
+	},
 	/** `readSequence`: the last item of its conversation the user has seen. */
 	updateBot: async (qualified: string, changes: Partial<BotFields> & { pinned?: boolean; readSequence?: number }) => {
 		const { daemonId, id } = target(qualified);

@@ -479,11 +479,108 @@ async fn plain_chats_are_locked_down() {
         .expect("the chat ends")
         .unwrap();
 
-    // Bots are not opened as something else.
+    // What we do not know is not opened as something else.
     let mut a = Agent::start(home.path()).await;
-    let mut bot = params;
-    bot["_meta"]["orc"]["profile"] = json!("bot");
-    let refused = a.call("session/new", bot).await;
+    let mut other = params;
+    other["_meta"]["orc"]["profile"] = json!("pilot");
+    let refused = a.call("session/new", other).await;
     assert_eq!(refused["error"]["code"], -32602);
     a.stop().await;
+}
+
+/// A bot: no terminal, files in its own folder only, and plugins that ask.
+#[tokio::test]
+async fn bots_keep_to_their_folder_and_ask_for_plugins() {
+    let home = tempfile::tempdir().unwrap();
+    let at = |name: &str| home.path().join(name);
+    for dir in ["bot-1", "files"] {
+        std::fs::create_dir(at(dir)).unwrap();
+    }
+    std::fs::write(at("files").join("a.txt"), "attached").unwrap();
+    std::fs::write(at("secret.txt"), "PELICAN").unwrap();
+    let server = |name: &str| json!({ "name": name, "command": "orcd", "args": [], "env": [] });
+    let params = |servers: Vec<Value>, who: &str| {
+        json!({
+            "cwd": at("bot-1"), "mcpServers": servers,
+            "_meta": { "orc": {
+                "profile": "bot", "filesDir": at("files"), "instructions": who, "guardPages": false,
+                "allowedTools": ["mcp__github__read_issue"],
+            } },
+        })
+    };
+    let mut a = Agent::start(home.path()).await;
+    let first = params(vec![server("orc")], "Your name is Ada.");
+    let opened = a.call("session/new", first).await;
+    a.session = opened["result"]["sessionId"].as_str().unwrap().to_string();
+    let refused = a.set("mode", "bypass-permissions").await;
+    assert_eq!(refused["error"]["code"], -32602);
+    assert_eq!(
+        a.turn("bot").await.1,
+        "web live env [] sandbox readOnly shell false tools 5 servers mail.enabled,orc_bot_orc \
+         asks true false who Your name is Ada."
+    );
+    // A bot is only talked to.
+    assert_eq!(a.turn("/compact").await.1, "Echo: /compact");
+
+    let write = r#"call write_file {"path":"notes/x.md","content":"hi"}"#;
+    assert_eq!(a.turn(write).await.1, "true: Wrote notes/x.md.");
+    let step = a.updates_of("tool_call")[0];
+    assert_eq!(
+        (&step["title"], &step["kind"]),
+        (&json!("Write notes/x.md"), &json!("edit"))
+    );
+    assert!(at("bot-1").join("notes").join("x.md").is_file());
+    let read = |path: &Path| format!("call read_file {}", json!({ "path": path }));
+    let attached = read(&at("files").join("a.txt"));
+    assert_eq!(a.turn(&attached).await.1, "true: attached");
+    let secret = a.turn(&read(&at("secret.txt"))).await.1;
+    assert!(secret.starts_with("false: Files can only"), "{secret}");
+    let session = a.session.clone();
+    a.stop().await;
+
+    // Given a plugin and a new name later on.
+    let mut a = Agent::start(home.path()).await;
+    let mut resume = params(vec![server("orc"), server("github")], "Your name is Eve.");
+    resume["sessionId"] = json!(session);
+    let resumed = a.call("session/resume", resume).await;
+    assert!(resumed.get("error").is_none(), "{resumed}");
+    a.session = session;
+    assert_eq!(
+        a.turn("bot").await.1,
+        "web cached env [] sandbox readOnly shell false tools 0 \
+         servers mail.enabled,orc_bot_github,orc_bot_orc asks true false who Your name is Eve."
+    );
+    // orc's tools and those that only read run at once.
+    for unasked in ["orc start_task", "github read_issue"] {
+        let text = a.turn(&format!("plugin orc_bot_{unasked} {{}}")).await.1;
+        assert_eq!(text, "\"accept\": null", "{unasked}");
+    }
+    for (option, action) in [
+        ("allow", "accept"),
+        ("allow_always", "accept"),
+        ("reject", "decline"),
+    ] {
+        let id = a
+            .prompt(r#"plugin orc_bot_github add_comment {"n":1}"#)
+            .await;
+        let asked = a.next(id).await;
+        let request = &asked["params"];
+        assert_eq!(request["_meta"]["orc"]["tool"], "mcp__github__add_comment");
+        assert_eq!(request["toolCall"]["toolCallId"], "plugin");
+        assert_eq!(request["toolCall"]["rawInput"]["n"], 1);
+        let text = a.choose(&asked, option, Value::Null, id).await;
+        // "Always" is remembered by the daemon, never by Codex.
+        assert_eq!(text, format!("\"{action}\": null"));
+    }
+    // A server that is not the bot's own is not taken for one that is.
+    for foreign in ["orc remember", "github read_issue"] {
+        let text = a.turn(&format!("plugin {foreign} {{}}")).await.1;
+        assert_eq!(text, "\"decline\": null", "{foreign}");
+    }
+
+    a.prompt("escape").await;
+    tokio::time::timeout(Duration::from_secs(10), a.child.wait())
+        .await
+        .expect("the bot's agent ends")
+        .unwrap();
 }
