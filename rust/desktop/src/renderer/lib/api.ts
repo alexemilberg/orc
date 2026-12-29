@@ -1,6 +1,8 @@
 import type {
 	AgentAccount,
 	ApiErrorBody,
+	BackgroundTaskOutputResponse,
+	BackgroundTasksResponse,
 	ConversationSkillsResponse,
 	DirListing,
 	ConversationSnapshot,
@@ -312,6 +314,12 @@ export const api = {
 		const { daemonId, id } = target(qualified);
 		return call<unknown>(daemonId, "DELETE", `${botPath(id)}/memories/${memory}`);
 	},
+	/** The shells and subagents the chat's agent runs in the background. A daemon from before this answers 404. */
+	getBackgroundTasks: async (id: string) => map(await onSession<BackgroundTasksResponse>(id, "GET", "/background-tasks"), (d) => ({ ...d, sessionId: id })),
+	/** The last lines a background shell printed. */
+	getBackgroundTaskOutput: async (id: string, taskId: string) =>
+		map(await onSession<BackgroundTaskOutputResponse>(id, "GET", `/background-tasks/${encodeURIComponent(taskId)}/output`), (d) => ({ ...d, sessionId: id })),
+	stopBackgroundTask: (id: string, taskId: string) => onSession<unknown>(id, "POST", `/background-tasks/${encodeURIComponent(taskId)}/stop`),
 	interrupt: (id: string) => onSession<unknown>(id, "POST", "/conversation/interrupt"),
 	listSchedules: async (daemonId: string) =>
 		map(await call<{ schedules: Schedule[] }>(daemonId, "GET", "/api/v1/schedules"), (d) => ({ schedules: (d.schedules ?? []).map((s) => qualifySchedule(daemonId, s)) })),

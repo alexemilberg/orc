@@ -10,6 +10,7 @@ pub mod agent;
 pub mod agent_tools;
 pub mod attachments;
 pub mod auth;
+pub mod background;
 pub mod bot_memory;
 pub mod bot_plugins;
 pub mod bot_routines;

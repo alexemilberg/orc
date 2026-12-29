@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Circle, CircleCheck, CircleDot, FilePen, FolderOpen, GitCompare, LayoutList, LoaderCircle, PanelRight, PanelRightClose, ShieldQuestion, SquareTerminal, Wrench, Flag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -8,13 +8,14 @@ import { contextReading, formatTokens } from "../lib/composer-settings";
 import { buildInspector, feedTime, formatDuration, type ChangedFile, type ChatStatusTone, type FeedEvent, type FeedTone, type TurnSummary } from "../lib/inspector";
 import { INSPECTOR_MAX_WIDTH, INSPECTOR_MIN_WIDTH, type InspectorSection, type RailTab } from "../lib/inspector-prefs";
 import { shortcutLabel } from "../lib/shortcuts";
+import { BackgroundTaskList, useBackgroundTasks } from "./BackgroundTasks";
 import { ChangeCounts, StatusMark } from "./ChangeMarks";
 import { ChangesPanel } from "./ChangesPanel";
 import { Empty, Section } from "./RailSection";
 import { FilePath } from "./FilePath";
 import { ShowAllFiles } from "./TurnFiles";
 import { peekOverlayClass, type PeekOverlay } from "./EdgePeek";
-import { isRemote } from "../hooks";
+import { isRemote, useNow } from "../hooks";
 import { LOCAL_DAEMON } from "../../shared/daemon-ids";
 
 /** Changed files the rail lists before "Show all"; the rest open in place. */
@@ -28,9 +29,10 @@ const RAIL_TABS: { id: RailTab; label: string; icon: typeof Wrench }[] = [
 
 /**
  * The chat's right rail (after the main app's session inspector). Overview:
- * what the agent is doing, its plan, the files it changed, a feed of its tool
- * calls and permission requests, and where it works; clicking a feed row
- * scrolls the chat to that step. Changes: what git says (see ChangesPanel).
+ * what the agent is doing, its plan, what it left running in the background,
+ * the files it changed, a feed of its tool calls and permission requests, and
+ * where it works; clicking a feed row scrolls the chat to that step. Changes:
+ * what git says (see ChangesPanel).
  */
 
 const STATUS_DOT: Record<ChatStatusTone, string> = {
@@ -137,7 +139,7 @@ export function ChatInspector({
 				{tab === "changes" ? (
 					<ChangesPanel key={session.id} session={session} active={!peek || peek.shown} refreshKey={gitKey} sections={sections} onToggleSection={onToggleSection} onOpenFile={onOpenUncommitted} onOpenCommit={onOpenCommit} />
 				) : (
-					<Overview session={session} conversation={conversation} sections={sections} onToggleSection={onToggleSection} onJump={onJump} onOpenFile={onOpenFile} />
+					<Overview active={!peek || peek.shown} session={session} conversation={conversation} sections={sections} onToggleSection={onToggleSection} onJump={onJump} onOpenFile={onOpenFile} />
 				)}
 			</div>
 		</aside>
@@ -145,6 +147,7 @@ export function ChatInspector({
 }
 
 function Overview({
+	active,
 	session,
 	conversation,
 	sections,
@@ -152,6 +155,8 @@ function Overview({
 	onJump,
 	onOpenFile,
 }: {
+	/** The rail is on screen: only then is the daemon asked about background work. */
+	active: boolean;
 	session: SessionView;
 	conversation: ConversationSnapshot | null;
 	sections: Record<InspectorSection, boolean>;
@@ -163,6 +168,12 @@ function Overview({
 	const reading = contextReading(conversation?.usage);
 	const folder = session.workspacePath ?? session.workspace?.path;
 	const folderGone = session.isTerminated && session.workspace?.state === "removed";
+	// Only Claude Code reports its background work.
+	const reportsBackground = session.harness === "claude-code" && !session.isTerminated;
+	const background = useBackgroundTasks(session.id, {
+		enabled: active && reportsBackground,
+		agentWorking: model.status.tone === "working" || model.status.tone === "waiting",
+	});
 
 	return (
 		<>
@@ -202,6 +213,17 @@ function Overview({
 							);
 						})}
 					</ul>
+				</Section>
+			) : null}
+
+			{reportsBackground && !background.unsupported ? (
+				<Section
+					title="Running"
+					meta={background.view.running.length ? String(background.view.running.length) : undefined}
+					open={sections.running}
+					onToggle={() => onToggleSection("running")}
+				>
+					<BackgroundTaskList sessionId={session.id} view={background.view} active={active} onChanged={background.refresh} />
 				</Section>
 			) : null}
 
@@ -306,18 +328,6 @@ function TurnLine({ turn }: { turn: TurnSummary }) {
 		? `This turn: ${took ?? "running"}, ${tools}`
 		: `Last turn ${turn.state === "completed" ? "finished" : turn.state}${took ? ` in ${took}` : ""}, ${tools}`;
 	return <p className="m-0 text-label text-muted-foreground tabular-nums">{text}</p>;
-}
-
-/** The current time, ticking each second while `live`. */
-function useNow(live: boolean): number {
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (!live) return;
-		setNow(Date.now());
-		const timer = window.setInterval(() => setNow(Date.now()), 1000);
-		return () => window.clearInterval(timer);
-	}, [live]);
-	return now;
 }
 
 function FeedRow({ event, onJump }: { event: FeedEvent; onJump: (activityId: string) => void }) {
