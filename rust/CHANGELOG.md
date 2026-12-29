@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.44.0](https://github.com/alexemilberg/orc/compare/orc-v0.43.0...orc-v0.44.0) (2026-12-29)
+
+
+### Features
+
+* **rust:** open files from a chat in a File tab ([73afefb](https://github.com/alexemilberg/orc/commit/73afefbc4d3a7ece5c1bcf85e5401f7fd1ed7970))
+* **rust:** open files from a chat in a File tab ([fd48d8c](https://github.com/alexemilberg/orc/commit/fd48d8c296079485465ec0834a79b7ac35dc3f4d))
+
 ## [0.43.0](https://github.com/alexemilberg/orc/compare/orc-v0.42.0...orc-v0.43.0) (2026-12-28)
 
 
