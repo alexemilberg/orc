@@ -16,6 +16,7 @@ import type {
 	TurnSettings,
 	GitCommitDetail,
 	WorkspaceFileChange,
+	WorkspaceFileText,
 	WorkspaceGit,
 } from "../../shared/bridge";
 import { LOCAL_DAEMON, qualify, splitQualified } from "../../shared/daemon-ids";
@@ -217,6 +218,8 @@ export const api = {
 	getWorkspaceGit: (id: string) => onSession<WorkspaceGit>(id, "GET", "/workspace/git"),
 	/** One uncommitted file, before and after. */
 	getWorkspaceFile: (id: string, path: string) => onSession<WorkspaceFileChange>(id, "GET", `/workspace/git/file?path=${encodeURIComponent(path)}`),
+	/** Any file in the worktree, as it is now. */
+	readWorkspaceFile: (id: string, path: string) => onSession<WorkspaceFileText>(id, "GET", `/workspace/file?path=${encodeURIComponent(path)}`),
 	/** One commit's message and the files it changed. */
 	getWorkspaceCommit: (id: string, sha: string) => onSession<GitCommitDetail>(id, "GET", `/workspace/git/commit?sha=${encodeURIComponent(sha)}`),
 	/** One of a commit's files, before and after it. */

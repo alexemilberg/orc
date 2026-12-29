@@ -1,5 +1,6 @@
 import {
 	createContext,
+	useCallback,
 	useContext,
 	useEffect,
 	useLayoutEffect,
@@ -21,6 +22,7 @@ import {
 	CircleDot,
 	Clock,
 	FileDiff,
+	FileText,
 	GitCommitHorizontal,
 	FilePen,
 	Info,
@@ -50,11 +52,13 @@ import { unsentText } from "../lib/attachments";
 import { worktreeOutcome } from "../lib/workspace";
 import { isPlainChat } from "../lib/app-mode";
 import { panelShortcut, shortcutLabel } from "../lib/shortcuts";
-import { CHAT_TAB, NO_TABS, closeTab, fileName, openCommit, openDiff, scopeLabel, selectTab, type ChatTabs, type CommitTab, type DiffTab } from "../lib/chat-tabs";
+import { CHAT_TAB, NO_TABS, closeTab, fileName, openCommit, openDiff, openFile, scopeLabel, selectTab, type ChatTabs, type CommitTab, type DiffTab, type FileTab } from "../lib/chat-tabs";
+import type { FileRef } from "../lib/file-ref";
 import { displayPath } from "../lib/inspector";
 import { shortSha } from "../lib/workspace-git";
 import { CommitPanel } from "./CommitDiffView";
 import { FileDiffView } from "./FileDiffView";
+import { FilePanel } from "./FileView";
 import { OpenInButton } from "./OpenInButton";
 import { useSlashMenu } from "./SlashCommandMenu";
 import {
@@ -73,7 +77,7 @@ import {
 } from "../lib/inspector-prefs";
 import { ChatInspector } from "./ChatInspector";
 import { useEdgePeek } from "./EdgePeek";
-import { ChatMarkdown } from "./ChatMarkdown";
+import { ChatMarkdown, OpenFile } from "./ChatMarkdown";
 import { harnessName, plainChatName } from "../lib/composer-settings";
 import { AgentModelPicker, EffortPicker, PermissionPicker, PlanPill } from "./ComposerSettings";
 import { MessageFiles, useAttachments } from "./Attachments";
@@ -150,7 +154,11 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 		[conversation?.activities, conversation?.turns],
 	);
 	const openUncommitted = (path: string) => setTabs((s) => openDiff(s, { path, display: path, uncommitted: true }));
-	const openFile = (path: string, turnId?: string) => {
+	const viewFile = useCallback(
+		({ path, line }: FileRef) => setTabs((s) => openFile(s, { path, display: displayPath(path, root), line })),
+		[setTabs, root],
+	);
+	const openFileDiff = (path: string, turnId?: string) => {
 		const index = turnId ? (conversation?.turns.findIndex((t) => t.id === turnId) ?? -1) : -1;
 		setTabs((s) => openDiff(s, { path, display: displayPath(path, root), turnId, turnNumber: index >= 0 ? index + 1 : undefined }));
 	};
@@ -209,7 +217,9 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 									onSelect: () => setTabs((s) => selectTab(s, tab.key)),
 									onClose: () => setTabs((s) => closeTab(s, tab.key)),
 								};
-								return "commit" in tab ? <CommitTabButton key={tab.key} tab={tab} {...button} /> : <DiffTabButton key={tab.key} tab={tab} {...button} />;
+								if ("commit" in tab) return <CommitTabButton key={tab.key} tab={tab} {...button} />;
+								if ("file" in tab) return <FileTabButton key={tab.key} tab={tab} {...button} />;
+								return <DiffTabButton key={tab.key} tab={tab} {...button} />;
 							})}
 						</TabStrip>
 					</div>
@@ -248,6 +258,7 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 									</Banner>
 								) : null}
 								{error ? <Banner tone="error" title={error} /> : null}
+								<OpenFile.Provider value={plain ? null : viewFile}>
 								<AgentName.Provider value={agentName}>
 									{entries.map((entry) =>
 										entry.kind === "work" ? (
@@ -255,12 +266,13 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 										) : entry.kind === "tools" ? (
 											<ToolGroupRow key={entry.key} group={entry} sessionId={session.id} />
 										) : entry.kind === "files" ? (
-											<TurnFiles key={entry.key} files={entry.files} root={root} onOpen={(file) => openFile(file.path, entry.turnId)} />
+											<TurnFiles key={entry.key} files={entry.files} root={root} onOpen={(file) => openFileDiff(file.path, entry.turnId)} />
 										) : (
 											<TimelineItem key={entry.key} item={entry} sessionId={session.id} />
 										),
 									)}
 								</AgentName.Provider>
+								</OpenFile.Provider>
 								{controller === "connecting" && !session.provisionError ? <WorkingRow label={`${hasHistory ? "Resuming" : "Starting"} ${agentName}`} /> : null}
 								{running && !waitingOnApproval && !items.some((i) => i.kind === "message" && i.message.streaming) ? <WorkingRow label="Working" /> : null}
 								{queued.length > 0 ? (
@@ -283,9 +295,10 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 						/>
 					</div>
 					{tabs.tabs.map((tab) => ("commit" in tab ? <CommitPanel key={`${session.id} ${tab.key}`} sessionId={session.id} tab={tab} active={tab === activeTab} /> : null))}
-					{activeTab && !("commit" in activeTab) ? (
+					{tabs.tabs.map((tab) => ("file" in tab ? <FilePanel key={`${session.id} ${tab.key}`} sessionId={session.id} file={tab.file} active={tab === activeTab} refreshKey={gitKey} /> : null))}
+					{activeTab && !("commit" in activeTab) && !("file" in activeTab) ? (
 						<div role="tabpanel" aria-label={`${activeTab.display}, ${scopeLabel(activeTab)}`} className="absolute inset-0 z-10 flex flex-col bg-background">
-							<FileDiffView key={activeTab.key} sessionId={session.id} tab={activeTab} refreshKey={activeTab.uncommitted ? gitKey : editsKey} />
+							<FileDiffView key={activeTab.key} sessionId={session.id} tab={activeTab} refreshKey={activeTab.uncommitted ? gitKey : editsKey} onViewFile={() => viewFile({ path: activeTab.path })} />
 						</div>
 					) : null}
 				</div>
@@ -305,7 +318,7 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 					onResize={rail.setWidth}
 					onResizeEnd={rail.saveWidth}
 					onJump={jumpFromRail}
-					onOpenFile={(path) => openFile(path)}
+					onOpenFile={(path) => openFileDiff(path)}
 					onOpenUncommitted={openUncommitted}
 					onOpenCommit={(commit) => setTabs((s) => openCommit(s, commit))}
 					gitKey={gitKey}
@@ -397,12 +410,16 @@ const tabsByChat = new Map<string, ChatTabs>();
 
 function useChatTabs(sessionId: string): [ChatTabs, (change: (state: ChatTabs) => ChatTabs) => void] {
 	const [state, setState] = useState<ChatTabs>(() => tabsByChat.get(sessionId) ?? NO_TABS);
-	const update = (change: (state: ChatTabs) => ChatTabs) =>
-		setState((prev) => {
-			const next = change(prev);
-			tabsByChat.set(sessionId, next);
-			return next;
-		});
+	// Stable, so replies that open files are not rendered again with every update.
+	const update = useCallback(
+		(change: (state: ChatTabs) => ChatTabs) =>
+			setState((prev) => {
+				const next = change(prev);
+				tabsByChat.set(sessionId, next);
+				return next;
+			}),
+		[sessionId],
+	);
 	return [state, update];
 }
 
@@ -423,6 +440,17 @@ function DiffTabButton({
 			<FileDiff aria-hidden size={14} className="shrink-0" />
 			<span className="shrink-0 text-label">Diff</span>
 			<span className="min-w-0 truncate font-mono text-caption text-muted-foreground">{name}</span>
+		</Tab>
+	);
+}
+
+function FileTabButton({ tab, active, onSelect, onClose }: { tab: FileTab; active: boolean; onSelect: () => void; onClose: () => void }) {
+	const { display } = tab.file;
+	return (
+		<Tab active={active} onSelect={onSelect} onClose={onClose} closeLabel="Close file" title={`File · ${display}`} className="max-w-60">
+			<FileText aria-hidden size={14} className="shrink-0" />
+			<span className="shrink-0 text-label">File</span>
+			<span className="min-w-0 truncate font-mono text-caption text-muted-foreground">{fileName(display)}</span>
 		</Tab>
 	);
 }

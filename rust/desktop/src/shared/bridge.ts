@@ -333,6 +333,15 @@ export interface WorkspaceFileChange {
 	omitted?: boolean;
 }
 
+/** A file in the chat's folder as it is now (`.../workspace/file`). */
+export interface WorkspaceFileText {
+	/** Relative to the folder. */
+	path: string;
+	text?: string;
+	/** Binary or too large. */
+	omitted?: boolean;
+}
+
 /** A pull request (GitLab: merge request) attached to a chat, as its code host last described it. */
 export interface PullRequest {
 	/** Its page; names it within the chat. */

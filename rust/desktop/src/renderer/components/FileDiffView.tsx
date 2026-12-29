@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { CircleAlert, LoaderCircle } from "lucide-react";
+import { CircleAlert, FileText, LoaderCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { api } from "../lib/api";
 import { scopeLabel, type DiffTab } from "../lib/chat-tabs";
@@ -21,7 +22,7 @@ const STATUS_WORD: Record<string, string> = { added: "Created", deleted: "Delete
  * An uncommitted diff is git's instead: the whole file at HEAD against now.
  * `refreshKey` changes when the chat's edits do, to load them again.
  */
-export function FileDiffView({ sessionId, tab, refreshKey }: { sessionId: string; tab: DiffTab; refreshKey: string }) {
+export function FileDiffView({ sessionId, tab, refreshKey, onViewFile }: { sessionId: string; tab: DiffTab; refreshKey: string; onViewFile: () => void }) {
 	const [data, setData] = useState<DiffedEdit[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
@@ -65,6 +66,9 @@ export function FileDiffView({ sessionId, tab, refreshKey }: { sessionId: string
 				</span>
 				<span className="shrink-0">{data && !tab.uncommitted ? `${edits.length} ${edits.length === 1 ? "edit" : "edits"} · ${scopeLabel(tab)}` : scopeLabel(tab)}</span>
 				<ChangeCounts additions={total.additions} deletions={total.deletions} />
+				<Button variant="quiet" size="icon-xs" aria-label="View file" title="View the whole file" onClick={onViewFile} className="-mr-1.5">
+					<FileText />
+				</Button>
 			</div>
 			<div className="min-h-0 flex-1 overflow-auto">
 				{error ? (

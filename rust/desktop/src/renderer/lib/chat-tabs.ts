@@ -1,6 +1,7 @@
 /**
  * The tabs of a chat's center column: the conversation, always first, then one
- * tab for file diffs and one for commits, each showing what was last clicked.
+ * tab for file diffs, one for files and one for commits, each showing what was
+ * last clicked.
  * Pure, so the rules are testable; `ChatPage` keeps one state per chat.
  */
 
@@ -26,8 +27,17 @@ export interface CommitTab {
 	commit: { sha: string; subject: string };
 }
 
+/** A file as it is now, changed or not. */
+export interface FileTab {
+	key: string;
+	/** A new object on every open, so opening the same line again goes back to it. */
+	file: { path: string; display: string; line?: number };
+}
+
+export type ChatTab = DiffTab | CommitTab | FileTab;
+
 export interface ChatTabs {
-	tabs: (DiffTab | CommitTab)[];
+	tabs: ChatTab[];
 	/** `CHAT_TAB` or another tab's key. */
 	active: string;
 }
@@ -38,15 +48,24 @@ export function diffTabKey(display: string, turnId?: string, uncommitted = false
 	return `${uncommitted ? "git" : (turnId ?? "*")}\u0000${display}`;
 }
 
-/** Shows a tab in place of the open one of its kind (file diff or commit), or at the end. */
-function showTab(state: ChatTabs, tab: DiffTab | CommitTab): ChatTabs {
-	const at = state.tabs.findIndex((t) => "commit" in t === "commit" in tab);
+function tabKind(tab: ChatTab): "commit" | "file" | "diff" {
+	return "commit" in tab ? "commit" : "file" in tab ? "file" : "diff";
+}
+
+/** Shows a tab in place of the open one of its kind (file diff, file or commit), or at the end. */
+function showTab(state: ChatTabs, tab: ChatTab): ChatTabs {
+	const at = state.tabs.findIndex((t) => tabKind(t) === tabKind(tab));
 	return { tabs: at < 0 ? [...state.tabs, tab] : state.tabs.map((t, i) => (i === at ? tab : t)), active: tab.key };
 }
 
 /** Shows a file's diff in the one file diff tab, in place of the file it had. */
 export function openDiff(state: ChatTabs, file: Omit<DiffTab, "key">): ChatTabs {
 	return showTab(state, { ...file, key: diffTabKey(file.display, file.turnId, file.uncommitted) });
+}
+
+/** Shows a file in the one file tab, in place of the file it had. */
+export function openFile(state: ChatTabs, file: FileTab["file"]): ChatTabs {
+	return showTab(state, { key: `file\u0000${file.display}`, file: { ...file } });
 }
 
 /** Shows a commit's diff in the one commit tab, in place of the commit it had. */

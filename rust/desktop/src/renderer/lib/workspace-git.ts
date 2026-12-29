@@ -23,7 +23,7 @@ export function unchangedNote({ status, oldText, newText }: FileEdit): string {
 }
 
 export function gitErrorText(error: ApiErrorBody): string {
-	if (error.code === "ROUTE_NOT_FOUND") return "This chat's server runs an older orc that cannot show git changes. Update it to see them.";
+	if (error.code === "ROUTE_NOT_FOUND") return "This chat's server runs an older orc that cannot show this. Update that server to see it.";
 	return error.message;
 }
 
