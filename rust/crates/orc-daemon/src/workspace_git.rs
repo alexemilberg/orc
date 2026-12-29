@@ -30,7 +30,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_FILES: usize = 500;
 const MAX_COMMITS: usize = 200;
 /// The most paths in the file tree's list.
-const MAX_TREE_FILES: usize = 20_000;
+const MAX_TREE_FILES: usize = 100_000;
 /// A file with more text than this on either side is not sent, and an
 /// untracked one is listed without a line count.
 const MAX_FILE_TEXT: usize = 1024 * 1024;
@@ -425,12 +425,49 @@ pub async fn list_files(dir: &Path) -> Result<FileList, String> {
     }
     Ok(FileList {
         files_total: files.len(),
-        files: files
+        files: shorten(files, MAX_TREE_FILES)
             .into_iter()
-            .take(MAX_TREE_FILES)
             .map(str::to_string)
             .collect(),
     })
+}
+
+/// At most `max` of the sorted paths. The largest top-level folders lose
+/// their last files, down to one common size, so that one huge folder (vendored
+/// repositories, say) does not hide everything sorted after it.
+fn shorten(files: BTreeSet<&str>, max: usize) -> Vec<&str> {
+    if files.len() <= max {
+        return files.into_iter().collect();
+    }
+    // A file at the top is an entry of one.
+    fn top(path: &str) -> &str {
+        path.split_once('/').map_or(path, |(folder, _)| folder)
+    }
+    let mut sizes: HashMap<&str, usize> = HashMap::new();
+    for path in &files {
+        *sizes.entry(top(path)).or_default() += 1;
+    }
+    // From the smallest up, each entry may take an equal share of what is left.
+    let mut ascending: Vec<usize> = sizes.values().copied().collect();
+    ascending.sort_unstable();
+    let (mut left, mut share) = (max, 0);
+    for (i, size) in ascending.iter().enumerate() {
+        share = (left / (ascending.len() - i)).max(1);
+        if *size > share {
+            break;
+        }
+        left = left.saturating_sub(*size);
+    }
+    let mut taken: HashMap<&str, usize> = HashMap::new();
+    files
+        .into_iter()
+        .filter(|path| {
+            let taken = taken.entry(top(path)).or_default();
+            *taken += 1;
+            *taken <= share
+        })
+        .take(max)
+        .collect()
 }
 
 /// A file in the folder, as it is now.
@@ -841,6 +878,25 @@ mod tests {
             let none = file_change(&dir, path).await.unwrap();
             assert_eq!((none.status, none.new_text), (None, None), "{path}");
         }
+    }
+
+    #[test]
+    fn a_huge_folder_does_not_hide_the_others() {
+        let files = || {
+            BTreeSet::from([
+                ".big/1", ".big/2", ".big/3", ".big/4", "README", "app/1", "app/2", "lib/1",
+                "lib/2", "lib/3",
+            ])
+        };
+        assert_eq!(shorten(files(), 10).len(), 10);
+        assert_eq!(
+            shorten(files(), 8),
+            [
+                ".big/1", ".big/2", "README", "app/1", "app/2", "lib/1", "lib/2"
+            ]
+        );
+        // More entries at the top than fit.
+        assert_eq!(shorten(files(), 3), [".big/1", "README", "app/1"]);
     }
 
     #[tokio::test]
