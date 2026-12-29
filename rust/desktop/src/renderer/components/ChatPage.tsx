@@ -135,6 +135,9 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 	const root = session.workspacePath ?? session.workspace?.path;
 	const [tabs, setTabs] = useChatTabs(session.id);
 	const activeTab = tabs.tabs.find((t) => t.key === tabs.active);
+	// The file the rail's tree marks: the one on show, else the one in the file tab.
+	const shownTab = activeTab && !("commit" in activeTab) ? activeTab : tabs.tabs.find((t) => "file" in t);
+	const currentFile = shownTab && ("file" in shownTab ? shownTab.file.display : shownTab.display);
 	// Diff tabs load again when the chat's edits change.
 	const editsKey = useMemo(
 		() =>
@@ -155,7 +158,7 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 	);
 	const openUncommitted = (path: string) => setTabs((s) => openDiff(s, { path, display: path, uncommitted: true }));
 	const viewFile = useCallback(
-		({ path, line }: FileRef) => setTabs((s) => openFile(s, { path, display: displayPath(path, root), line })),
+		({ path, line }: FileRef) => setTabs((s) => openFile(s, { path, display: displayPath(path, root).replace(/^(?:\.\/)+/, ""), line })),
 		[setTabs, root],
 	);
 	const openFileDiff = (path: string, turnId?: string) => {
@@ -321,6 +324,8 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 					onOpenFile={(path) => openFileDiff(path)}
 					onOpenUncommitted={openUncommitted}
 					onOpenCommit={(commit) => setTabs((s) => openCommit(s, commit))}
+					onViewFile={(path) => viewFile({ path })}
+					currentFile={currentFile}
 					gitKey={gitKey}
 					onClose={() => rail.setOpen(false)}
 				/>

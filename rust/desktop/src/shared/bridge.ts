@@ -333,6 +333,14 @@ export interface WorkspaceFileChange {
 	omitted?: boolean;
 }
 
+/** The files in the chat's folder, without those git ignores (`.../workspace/files`). */
+export interface WorkspaceFiles {
+	/** Relative to the folder. */
+	files: string[];
+	/** More than `files` when the list was cut. */
+	filesTotal: number;
+}
+
 /** A file in the chat's folder as it is now (`.../workspace/file`). */
 export interface WorkspaceFileText {
 	/** Relative to the folder. */

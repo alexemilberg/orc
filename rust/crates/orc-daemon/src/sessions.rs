@@ -6,8 +6,8 @@
 //! - `GET /api/v1/sessions/{id}/conversation/file-diff?path=&turnId=` (see
 //!   [`crate::file_diff`])
 //! - `GET /api/v1/sessions/{id}/workspace/git`, `.../git/file?path=`,
-//!   `.../git/commit?sha=`, `.../git/commit/file?sha=&path=` and
-//!   `.../workspace/file?path=` (see [`crate::workspace_git`])
+//!   `.../git/commit?sha=`, `.../git/commit/file?sha=&path=`,
+//!   `.../workspace/files` and `.../workspace/file?path=` (see [`crate::workspace_git`])
 //! - `POST /api/v1/sessions/{id}/conversation/messages` (text and images)
 //! - `GET /api/v1/sessions/{id}/conversation/messages/{messageId}/images/{index}`
 //! - `POST /api/v1/sessions/{id}/conversation/interrupt`
@@ -1501,6 +1501,12 @@ impl Sessions {
             .map_err(git_failed)
     }
 
+    /// `GET .../workspace/files` (see [`crate::workspace_git`]).
+    pub async fn workspace_files(&self, id: &str) -> Result<workspace_git::FileList, ApiError> {
+        let (_, dir) = self.git_workspace(id).await?;
+        workspace_git::list_files(&dir).await.map_err(git_failed)
+    }
+
     /// `GET .../workspace/file` (see [`crate::workspace_git`]).
     pub async fn workspace_file(
         &self,
@@ -2805,6 +2811,13 @@ pub async fn workspace_git_file_handler(
     Query(q): Query<WorkspaceFileQuery>,
 ) -> Result<Json<workspace_git::FileChange>, ApiError> {
     Ok(Json(s.workspace_git_file(&id, &q.path).await?))
+}
+
+pub async fn workspace_files_handler(
+    State(s): State<Arc<Sessions>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<workspace_git::FileList>, ApiError> {
+    Ok(Json(s.workspace_files(&id).await?))
 }
 
 pub async fn workspace_file_handler(

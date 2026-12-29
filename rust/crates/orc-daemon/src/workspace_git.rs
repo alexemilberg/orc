@@ -9,13 +9,15 @@
 //!   message and the files it changed.
 //! - `GET /api/v1/sessions/{id}/workspace/git/commit/file?sha=&path=`: one of
 //!   those files' text before and after the commit.
+//! - `GET /api/v1/sessions/{id}/workspace/files`: the paths of all the folder's
+//!   files but those git ignores, for the desktop's file tree.
 //! - `GET /api/v1/sessions/{id}/workspace/file?path=`: any file in the folder
 //!   as it is now, changed or not, for the desktop's file tab.
 //!
 //! Only reads: no fetch, and no optional locks, so it never gets in the way of
 //! the agent's own git commands. The base is as fresh as the last fetch.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::time::Duration;
 
@@ -27,6 +29,8 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// The most files and commits listed; the totals count them all.
 const MAX_FILES: usize = 500;
 const MAX_COMMITS: usize = 200;
+/// The most paths in the file tree's list.
+const MAX_TREE_FILES: usize = 20_000;
 /// A file with more text than this on either side is not sent, and an
 /// untracked one is listed without a line count.
 const MAX_FILE_TEXT: usize = 1024 * 1024;
@@ -382,6 +386,51 @@ fn text(bytes: Vec<u8>) -> Result<String, ()> {
         return Err(());
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The folder's files, tracked or new, but not those git ignores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileList {
+    /// Relative to the folder, with forward slashes; [`MAX_TREE_FILES`] at most.
+    pub files: Vec<String>,
+    pub files_total: usize,
+}
+
+pub async fn list_files(dir: &Path) -> Result<FileList, String> {
+    let (tracked, new, deleted) = tokio::join!(
+        git::run(dir, &["ls-files", "-z", "--stage"], TIMEOUT),
+        git::run(
+            dir,
+            &["ls-files", "-z", "--others", "--exclude-standard"],
+            TIMEOUT
+        ),
+        git::run(dir, &["ls-files", "-z", "--deleted"], TIMEOUT),
+    );
+    let (tracked, new, deleted) = (tracked?, new?, deleted?);
+    // `<mode> <sha> <stage>\t<path>`; mode 160000 is a submodule, a folder. A
+    // conflicted file is there once per stage.
+    let mut files: BTreeSet<&str> = tracked
+        .split('\0')
+        .filter(|entry| !entry.starts_with("160000 "))
+        .filter_map(|entry| Some(entry.split_once('\t')?.1))
+        .collect();
+    // A repository inside this one is listed as its folder.
+    files.extend(
+        new.split('\0')
+            .filter(|path| !path.is_empty() && !path.ends_with('/')),
+    );
+    for path in deleted.split('\0') {
+        files.remove(path);
+    }
+    Ok(FileList {
+        files_total: files.len(),
+        files: files
+            .into_iter()
+            .take(MAX_TREE_FILES)
+            .map(str::to_string)
+            .collect(),
+    })
 }
 
 /// A file in the folder, as it is now.
@@ -792,6 +841,39 @@ mod tests {
             let none = file_change(&dir, path).await.unwrap();
             assert_eq!((none.status, none.new_text), (None, None), "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn lists_the_folders_files_without_ignored_ones() {
+        let (_tmp, dir) = repo();
+        write(&dir, ".gitignore", "out/\n");
+        write(&dir, "out/big.o", "x");
+        write(&dir, "sub/nyår och.txt", "x\n");
+        write(&dir, "staged.txt", "x\n");
+        git(&dir, &["add", "staged.txt"]);
+        std::fs::remove_file(dir.join("gone.txt")).unwrap();
+        // Another repository inside, and a submodule.
+        write(&dir, "nested/a.txt", "x\n");
+        git(&dir.join("nested"), &["init", "-q"]);
+        git(&dir.join("nested"), &["add", "."]);
+        git(&dir.join("nested"), &["commit", "-q", "-m", "x"]);
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        let link = format!("160000,{head},module");
+        git(&dir, &["update-index", "--add", "--cacheinfo", &link]);
+        std::fs::create_dir(dir.join("module")).unwrap();
+
+        let list = list_files(&dir).await.unwrap();
+        assert_eq!(
+            list.files,
+            [
+                ".gitignore",
+                "a.txt",
+                "old name.txt",
+                "staged.txt",
+                "sub/nyår och.txt"
+            ]
+        );
+        assert_eq!(list.files_total, 5);
     }
 
     #[test]

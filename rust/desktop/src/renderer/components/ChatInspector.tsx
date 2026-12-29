@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Circle, CircleCheck, CircleDot, FilePen, FolderOpen, GitCompare, LayoutList, LoaderCircle, PanelRight, PanelRightClose, ShieldQuestion, SquareTerminal, Wrench, Flag } from "lucide-react";
+import { Circle, CircleCheck, CircleDot, FilePen, FolderOpen, FolderTree, GitCompare, LayoutList, LoaderCircle, PanelRight, PanelRightClose, ShieldQuestion, SquareTerminal, Wrench, Flag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ConversationSnapshot, GitCommit, SessionView } from "../../shared/bridge";
@@ -12,6 +12,7 @@ import { ChangeCounts, StatusMark } from "./ChangeMarks";
 import { ChangesPanel } from "./ChangesPanel";
 import { Empty, Section } from "./RailSection";
 import { FilePath } from "./FilePath";
+import { FilesPanel } from "./FilesPanel";
 import { ShowAllFiles } from "./TurnFiles";
 import { peekOverlayClass, type PeekOverlay } from "./EdgePeek";
 import { isRemote } from "../hooks";
@@ -24,13 +25,15 @@ export const RAIL_FILES_SHOWN = 5;
 const RAIL_TABS: { id: RailTab; label: string; icon: typeof Wrench }[] = [
 	{ id: "overview", label: "Overview", icon: LayoutList },
 	{ id: "changes", label: "Changes", icon: GitCompare },
+	{ id: "files", label: "Files", icon: FolderTree },
 ];
 
 /**
  * The chat's right rail (after the main app's session inspector). Overview:
  * what the agent is doing, its plan, the files it changed, a feed of its tool
  * calls and permission requests, and where it works; clicking a feed row
- * scrolls the chat to that step. Changes: what git says (see ChangesPanel).
+ * scrolls the chat to that step. Changes: what git says (see ChangesPanel). Files:
+ * the worktree's files (see FilesPanel).
  */
 
 const STATUS_DOT: Record<ChatStatusTone, string> = {
@@ -68,6 +71,8 @@ export function ChatInspector({
 	onOpenFile,
 	onOpenUncommitted,
 	onOpenCommit,
+	onViewFile,
+	currentFile,
 	gitKey,
 	onClose,
 	tab,
@@ -94,6 +99,10 @@ export function ChatInspector({
 	onOpenUncommitted: (path: string) => void;
 	/** A commit of the Changes view: open its diff. */
 	onOpenCommit: (commit: GitCommit) => void;
+	/** A file of the Files view: open it across the chat. */
+	onViewFile: (path: string) => void;
+	/** The file on show, marked in the Files view. */
+	currentFile?: string;
 	/** Changes when the agent may have changed the worktree: git is asked again. */
 	gitKey: string;
 	onClose: () => void;
@@ -136,6 +145,8 @@ export function ChatInspector({
 			<div key={tab} className="min-h-0 flex-1 overflow-y-auto py-2">
 				{tab === "changes" ? (
 					<ChangesPanel key={session.id} session={session} active={!peek || peek.shown} refreshKey={gitKey} sections={sections} onToggleSection={onToggleSection} onOpenFile={onOpenUncommitted} onOpenCommit={onOpenCommit} />
+				) : tab === "files" ? (
+					<FilesPanel key={session.id} session={session} active={!peek || peek.shown} refreshKey={gitKey} current={currentFile} onOpenFile={onViewFile} />
 				) : (
 					<Overview session={session} conversation={conversation} sections={sections} onToggleSection={onToggleSection} onJump={onJump} onOpenFile={onOpenFile} />
 				)}
