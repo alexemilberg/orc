@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.45.0](https://github.com/alexemilberg/orc/compare/orc-v0.44.0...orc-v0.45.0) (2026-12-29)
+
+
+### Features
+
+* **rust:** a file tree, and settings for how files and diffs look ([64cd43f](https://github.com/alexemilberg/orc/commit/64cd43f871ee7fa5849302a1031baec4158adaf1))
+* **rust:** browse a chat's files in the right sidebar ([c20a9dc](https://github.com/alexemilberg/orc/commit/c20a9dca3bfd88010d0ab1d2c7083b4182135830))
+* **rust:** set the font, size and syntax theme of files and diffs ([c45466f](https://github.com/alexemilberg/orc/commit/c45466faa358c6786f89a56cba615882cfbe7d2c))
+
 ## [0.44.0](https://github.com/alexemilberg/orc/compare/orc-v0.43.0...orc-v0.44.0) (2026-12-29)
 
 
