@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAT_TAB, NO_TABS, closeTab, diffTabKey, fileName, openCommit, openDiff, scopeLabel, selectTab } from "./chat-tabs";
+import { CHAT_TAB, NO_TABS, closeTab, diffTabKey, fileName, openCommit, openDiff, openFile, scopeLabel, selectTab } from "./chat-tabs";
 
 const a = { path: "/w/src/a.rs", display: "src/a.rs", turnId: "t1", turnNumber: 1 };
 const b = { path: "src/b.rs", display: "src/b.rs" };
@@ -41,6 +41,18 @@ describe("chat tabs", () => {
 		const commit = { sha: "abcdef0123", subject: "fix: y" };
 		const next = openCommit(both, commit);
 		expect(next.tabs).toEqual([{ key: next.active, commit }, both.tabs[1]]);
+	});
+
+	it("shows files in one tab of their own", () => {
+		const diff = openDiff(NO_TABS, a);
+		const both = openFile(diff, { path: "src/a.rs", display: "src/a.rs", line: 3 });
+		expect(both.tabs).toHaveLength(2);
+		expect(both.tabs[0]).toBe(diff.tabs[0]);
+		const next = openFile(both, { path: "src/b.rs", display: "src/b.rs" });
+		expect(next.tabs[1]).toMatchObject({ key: next.active, file: { path: "src/b.rs" } });
+		expect(next.tabs).toHaveLength(2);
+		// The diff of the same file is another tab.
+		expect(openDiff(both, a).active).toBe(diff.active);
 	});
 
 	it("closing the selected tab selects its left neighbour, or the chat", () => {

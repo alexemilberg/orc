@@ -9,6 +9,8 @@
 //!   message and the files it changed.
 //! - `GET /api/v1/sessions/{id}/workspace/git/commit/file?sha=&path=`: one of
 //!   those files' text before and after the commit.
+//! - `GET /api/v1/sessions/{id}/workspace/file?path=`: any file in the folder
+//!   as it is now, changed or not, for the desktop's file tab.
 //!
 //! Only reads: no fetch, and no optional locks, so it never gets in the way of
 //! the agent's own git commands. The base is as fresh as the last fetch.
@@ -362,11 +364,16 @@ async fn blob(dir: &Path, object: &str) -> Result<Option<String>, ()> {
 /// A regular text file of at most [`MAX_FILE_TEXT`]. A link is never followed:
 /// it may lead out of the folder.
 fn read_small(path: &Path) -> Option<String> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
+    try_read_small(path).ok().flatten()
+}
+
+/// [`read_small`], telling a file that cannot be read from one not to show.
+fn try_read_small(path: &Path) -> std::io::Result<Option<String>> {
+    let meta = std::fs::symlink_metadata(path)?;
     if !meta.is_file() || meta.len() > MAX_FILE_TEXT as u64 {
-        return None;
+        return Ok(None);
     }
-    text(std::fs::read(path).ok()?).ok()
+    Ok(text(std::fs::read(path)?).ok())
 }
 
 /// The bytes as text, unless they look binary (as git decides: a NUL byte).
@@ -375,6 +382,57 @@ fn text(bytes: Vec<u8>) -> Result<String, ()> {
         return Err(());
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A file in the folder, as it is now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileText {
+    /// Relative to the folder, with forward slashes.
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Binary, or over [`MAX_FILE_TEXT`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub omitted: bool,
+}
+
+/// Why [`read_file`] gives no file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadError {
+    NotFound,
+    /// It is, or leads through a link, out of the folder.
+    Outside,
+    NotAFile,
+    /// It is there, but reading it failed (no permission, or locked).
+    Unreadable,
+}
+
+/// Reads a file by its path, relative to the folder or absolute inside it.
+pub fn read_file(dir: &Path, path: &str) -> Result<FileText, ReadError> {
+    // The path may come from an agent's reply: never let it reach a network
+    // share, which merely looking up would sign in to on Windows.
+    if path.starts_with(['/', '\\']) && path[1..].starts_with(['/', '\\']) {
+        return Err(ReadError::Outside);
+    }
+    let root = dir.canonicalize().map_err(|_| ReadError::NotFound)?;
+    let full = dir
+        .join(path)
+        .canonicalize()
+        .map_err(|_| ReadError::NotFound)?;
+    let relative = full.strip_prefix(&root).map_err(|_| ReadError::Outside)?;
+    if !full.is_file() {
+        return Err(ReadError::NotAFile);
+    }
+    let text = try_read_small(&full).map_err(|_| ReadError::Unreadable)?;
+    Ok(FileText {
+        path: relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        omitted: text.is_none(),
+        text,
+    })
 }
 
 /// What the branch is compared with: the branch it started from as last
@@ -734,6 +792,68 @@ mod tests {
             let none = file_change(&dir, path).await.unwrap();
             assert_eq!((none.status, none.new_text), (None, None), "{path}");
         }
+    }
+
+    #[test]
+    fn reads_any_file_in_the_folder_and_none_outside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("work");
+        write(&dir, "src/a.txt", "one\n");
+        write(&dir, "blob.bin", "a\0b");
+        write(&dir, "big.txt", &"x".repeat(MAX_FILE_TEXT + 1));
+        write(tmp.path(), "secret.txt", "no\n");
+        // A sibling whose name starts like the folder's is not in it.
+        write(tmp.path(), "work-2/b.txt", "no\n");
+
+        let a = read_file(&dir, "src/a.txt").unwrap();
+        assert_eq!((a.path.as_str(), a.omitted), ("src/a.txt", false));
+        assert_eq!(a.text.as_deref(), Some("one\n"));
+        let absolute = dir.join("src").join("a.txt");
+        assert_eq!(read_file(&dir, absolute.to_str().unwrap()), Ok(a));
+        for path in ["blob.bin", "big.txt"] {
+            let f = read_file(&dir, path).unwrap();
+            assert_eq!((f.text, f.omitted), (None, true), "{path}");
+        }
+        assert_eq!(read_file(&dir, "nope.txt"), Err(ReadError::NotFound));
+        assert_eq!(read_file(&dir, "src"), Err(ReadError::NotAFile));
+        let secret = tmp.path().join("secret.txt");
+        for path in [
+            "../secret.txt",
+            "src/../../work-2/b.txt",
+            secret.to_str().unwrap(),
+            "//host/share/a.txt",
+            r"\\host\share\a.txt",
+        ] {
+            assert_eq!(read_file(&dir, path), Err(ReadError::Outside), "{path}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_file_is_not_called_binary() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "a.txt", "one\n");
+        let _lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(tmp.path().join("a.txt"))
+            .unwrap();
+        assert!(matches!(
+            read_file(tmp.path(), "a.txt"),
+            Err(ReadError::Unreadable)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_folder_is_not_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("work");
+        write(&dir, "a.txt", "one\n");
+        write(tmp.path(), "secret.txt", "no\n");
+        std::os::unix::fs::symlink(tmp.path().join("secret.txt"), dir.join("link")).unwrap();
+        assert_eq!(read_file(&dir, "link"), Err(ReadError::Outside));
     }
 
     #[tokio::test]

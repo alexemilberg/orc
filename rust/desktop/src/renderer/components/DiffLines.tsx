@@ -43,7 +43,12 @@ export const DiffLines = memo(function DiffLines({ diff, numbers, omittedNote, u
 /** A diff line's text, coloured when its side of the edit was highlighted. */
 function LineText({ line, code }: { line: DiffLine; code: Highlighted }) {
 	const nodes = line.kind === "del" ? code.old?.[line.oldNo! - 1] : code.new?.[line.newNo! - 1];
-	return <>{nodes?.length ? nodes.map(renderNode) : line.text || " "}</>;
+	return <CodeText nodes={nodes} text={line.text} />;
+}
+
+/** One line of code: its highlighted `nodes`, or plain `text` without them. */
+export function CodeText({ nodes, text }: { nodes: ElementContent[] | undefined; text: string }) {
+	return <>{nodes?.length ? nodes.map(renderNode) : text || " "}</>;
 }
 
 function renderNode(node: ElementContent, key: number): ReactNode {

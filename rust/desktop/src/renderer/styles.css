@@ -796,6 +796,19 @@ body {
 	font-weight: 600;
 }
 
+.chat-file-link {
+	color: var(--color-text-markdown-link);
+}
+
+/* In a heading or bold text, a file link is as heavy as the words around it. */
+.chat-file-link > button {
+	font-weight: inherit;
+}
+
+.chat-file-link > button:focus-visible {
+	outline: 2px solid var(--color-ring);
+}
+
 .chat-markdown a {
 	color: var(--color-text-markdown-link);
 	text-decoration: underline;

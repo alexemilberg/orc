@@ -78,7 +78,7 @@ function view(id: string, projectId: string, displayName: string, status = "idle
 const REPLY = [
 	"Here is what I found in `src/lib.rs`:\n\n",
 	"1. The parser returns early on empty input.\n",
-	"2. Errors are wrapped with `anyhow::Context`.\n\n",
+	"2. Errors are wrapped with `anyhow::Context`, see [the empty case](src/parser/empty.rs:36).\n\n",
 	"```rust\nfn parse(input: &str) -> Result<Ast> {\n    if input.is_empty() {\n        return Ok(Ast::default());\n    }\n    todo!()\n}\n```\n\n",
 	"To run only the parser tests:\n\n",
 	'```bash\n# from the repo root\nexport RUST_LOG=debug\ncargo test -p parser -- --nocapture "empty"\ncargo test -p parser --features "fuzz serde" -- --nocapture --test-threads=1 parse_empty_input_returns_default parse_whitespace_only_returns_default\n```\n\n',
@@ -308,6 +308,13 @@ export function createPreviewChats(emit: Emit) {
 				}
 				pulls.set(chat.view.id, prs);
 				return ok(200, { sessionId: chat.view.id, prs: structuredClone(prs), linkedPrs: [] });
+			}
+			if (parts[2] === "workspace" && parts[3] === "file" && req.method === "GET") {
+				const path = new URLSearchParams(query).get("path") ?? "";
+				const edit = previewFileDiff(chat.conv, path).edits[0];
+				const text = edit?.status === "deleted" ? undefined : edit?.newText;
+				if (text === undefined) return ok(404, { error: "not_found", code: "FILE_NOT_FOUND", message: "This chat's folder has no such file." });
+				return ok(200, { path, text });
 			}
 			if (parts[2] === "workspace" && parts[3] === "git" && req.method === "GET") {
 				if (parts.length === 4) return ok(200, previewGit(chat));

@@ -6,8 +6,8 @@
 //! - `GET /api/v1/sessions/{id}/conversation/file-diff?path=&turnId=` (see
 //!   [`crate::file_diff`])
 //! - `GET /api/v1/sessions/{id}/workspace/git`, `.../git/file?path=`,
-//!   `.../git/commit?sha=` and `.../git/commit/file?sha=&path=` (see
-//!   [`crate::workspace_git`])
+//!   `.../git/commit?sha=`, `.../git/commit/file?sha=&path=` and
+//!   `.../workspace/file?path=` (see [`crate::workspace_git`])
 //! - `POST /api/v1/sessions/{id}/conversation/messages` (text and images)
 //! - `GET /api/v1/sessions/{id}/conversation/messages/{messageId}/images/{index}`
 //! - `POST /api/v1/sessions/{id}/conversation/interrupt`
@@ -54,7 +54,7 @@ use crate::envelope::ApiError;
 use crate::projects::{self, MAX_DISPLAY_NAME_LEN, Projects};
 use crate::sent;
 use crate::settings::{self, SettingsInput};
-use crate::workspace_git;
+use crate::workspace_git::{self, ReadError};
 use crate::worktree::{Removal, Worktrees};
 
 /// What a chat's `workspace` object reports.
@@ -1501,6 +1501,41 @@ impl Sessions {
             .map_err(git_failed)
     }
 
+    /// `GET .../workspace/file` (see [`crate::workspace_git`]).
+    pub async fn workspace_file(
+        &self,
+        id: &str,
+        path: &str,
+    ) -> Result<workspace_git::FileText, ApiError> {
+        if path.is_empty() {
+            return Err(ApiError::bad_request(
+                "WORKSPACE_PATH_REQUIRED",
+                "path is required",
+            ));
+        }
+        let (_, dir) = self.git_workspace(id).await?;
+        let path = path.to_string();
+        tokio::task::spawn_blocking(move || workspace_git::read_file(&dir, &path))
+            .await
+            .map_err(|e| internal(e.into()))?
+            .map_err(|err| match err {
+                ReadError::NotFound => {
+                    ApiError::not_found("FILE_NOT_FOUND", "This chat's folder has no such file.")
+                }
+                ReadError::Outside => ApiError::bad_request(
+                    "PATH_OUTSIDE_WORKSPACE",
+                    "This file is outside the chat's folder.",
+                ),
+                ReadError::Unreadable => ApiError::internal(
+                    "FILE_UNREADABLE",
+                    "This file could not be read. It may be locked, or orc may not have permission.",
+                ),
+                ReadError::NotAFile => {
+                    ApiError::bad_request("NOT_A_FILE", "This is a folder, not a file.")
+                }
+            })
+    }
+
     /// `GET .../workspace/git/commit` (see [`crate::workspace_git`]).
     pub async fn workspace_git_commit(
         &self,
@@ -2770,6 +2805,14 @@ pub async fn workspace_git_file_handler(
     Query(q): Query<WorkspaceFileQuery>,
 ) -> Result<Json<workspace_git::FileChange>, ApiError> {
     Ok(Json(s.workspace_git_file(&id, &q.path).await?))
+}
+
+pub async fn workspace_file_handler(
+    State(s): State<Arc<Sessions>>,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<WorkspaceFileQuery>,
+) -> Result<Json<workspace_git::FileText>, ApiError> {
+    Ok(Json(s.workspace_file(&id, &q.path).await?))
 }
 
 #[derive(Debug, Default, Deserialize)]
