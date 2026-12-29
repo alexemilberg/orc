@@ -3,6 +3,7 @@ import { CircleAlert, FileText, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { api } from "../lib/api";
+import { useCodeView } from "../lib/code-view";
 import { scopeLabel, type DiffTab } from "../lib/chat-tabs";
 import { diffEdits, type DiffedEdit } from "../lib/diffed-edit";
 import { feedTime } from "../lib/inspector";
@@ -25,6 +26,7 @@ const STATUS_WORD: Record<string, string> = { added: "Created", deleted: "Delete
 export function FileDiffView({ sessionId, tab, refreshKey, onViewFile }: { sessionId: string; tab: DiffTab; refreshKey: string; onViewFile: () => void }) {
 	const [data, setData] = useState<DiffedEdit[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const view = useCodeView();
 
 	useEffect(() => {
 		let current = true;
@@ -70,7 +72,7 @@ export function FileDiffView({ sessionId, tab, refreshKey, onViewFile }: { sessi
 					<FileText />
 				</Button>
 			</div>
-			<div className="min-h-0 flex-1 overflow-auto">
+			<div {...view} className="code-view min-h-0 flex-1 overflow-auto">
 				{error ? (
 					<DiffNote>
 						<span role="alert" className="flex items-center gap-2 text-destructive">
@@ -88,7 +90,7 @@ export function FileDiffView({ sessionId, tab, refreshKey, onViewFile }: { sessi
 				) : edits.length === 0 ? (
 					<DiffNote>{tab.uncommitted ? "This file has no uncommitted changes." : "No edits to this file were recorded."}</DiffNote>
 				) : (
-					<div className="w-max min-w-full pb-6 font-mono text-caption leading-5">
+					<div className="code-lines w-max min-w-full pb-6">
 						{edits.map((diff, i) => (
 							<EditHunk key={`${diff.edit.activityId}:${i}`} diff={diff} index={i} count={edits.length} uncommitted={tab.uncommitted} />
 						))}

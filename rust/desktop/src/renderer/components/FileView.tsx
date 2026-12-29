@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import type { WorkspaceFileText } from "../../shared/bridge";
 import { api } from "../lib/api";
 import type { FileTab } from "../lib/chat-tabs";
+import { useCodeView } from "../lib/code-view";
 import { highlightLines, languageForPath } from "../lib/diff-highlight";
 import { splitLines } from "../lib/line-diff";
 import { gitErrorText } from "../lib/workspace-git";
@@ -14,8 +15,6 @@ import { FilePath } from "./FilePath";
 
 /** Lines are drawn in blocks of this many, and the browser skips the blocks out of view. */
 const BLOCK = 200;
-/** `leading-5`, for the height of a skipped block. */
-const LINE_HEIGHT = 20;
 
 /** The widest line in `ch`, with tabs to every 8th column and wide (CJK) characters as two. */
 function columns(lines: string[]): number {
@@ -53,6 +52,7 @@ function FileView({ sessionId, file, active, refreshKey }: { sessionId: string; 
 	const [data, setData] = useState<WorkspaceFileText | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const scroller = useRef<HTMLDivElement>(null);
+	const view = useCodeView();
 
 	const loadedFor = useRef<string | null>(null);
 	useEffect(() => {
@@ -91,7 +91,7 @@ function FileView({ sessionId, file, active, refreshKey }: { sessionId: string; 
 				{ready ? <span className="shrink-0 tabular-nums">{`${lines.length} ${lines.length === 1 ? "line" : "lines"}`}</span> : null}
 				{text && !error ? <CopyButton text={text} label="Copy file" /> : null}
 			</div>
-			<div ref={scroller} tabIndex={0} role="region" aria-label="File contents" className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+			<div ref={scroller} {...view} tabIndex={0} role="region" aria-label="File contents" className="code-view min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
 				{error ? (
 					<DiffNote>
 						<span role="alert" className="flex items-center gap-2 text-destructive">
@@ -125,12 +125,12 @@ const FileLines = memo(function FileLines({ lines, code, line }: { lines: string
 	for (let start = 0; start < lines.length; start += BLOCK) {
 		const count = Math.min(BLOCK, lines.length - start);
 		blocks.push(
-			<div key={start} style={{ contentVisibility: "auto", containIntrinsicHeight: `${count * LINE_HEIGHT}px` }}>
+			<div key={start} style={{ contentVisibility: "auto", containIntrinsicHeight: `calc(${count} * var(--code-line))` }}>
 				{lines.slice(start, start + count).map((text, i) => {
 					const number = start + i + 1;
 					return (
-						<div key={number} data-line={number} aria-current={number === line || undefined} className={cn("flex h-5 pr-6", number === line && "bg-interactive-active")}>
-							<span className="w-14 shrink-0 pr-4 text-right tabular-nums text-passive select-none">{number}</span>
+						<div key={number} data-line={number} aria-current={number === line || undefined} className={cn("flex h-(--code-line) pr-6", number === line && "bg-interactive-active")}>
+							<span className="w-[8ch] shrink-0 pr-[2ch] text-right tabular-nums text-passive select-none">{number}</span>
 							<span className="whitespace-pre">
 								<CodeText nodes={code?.[number - 1]} text={text} />
 							</span>
@@ -141,7 +141,7 @@ const FileLines = memo(function FileLines({ lines, code, line }: { lines: string
 		);
 	}
 	return (
-		<div className="code-highlight w-max py-1 pb-6 font-mono text-caption leading-5" style={{ minWidth: `max(100%, calc(${width}ch + var(--spacing) * 20))` }}>
+		<div className="code-highlight code-lines w-max py-1 pb-6" style={{ minWidth: `max(100%, calc(${width + 8}ch + var(--spacing) * 6))` }}>
 			{blocks}
 		</div>
 	);

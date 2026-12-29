@@ -747,6 +747,21 @@ body {
 }
 
 /*
+ * Files and diffs, as Settings → Appearance has them (lib/code-view.ts, which
+ * sets the --code-* values and, for a syntax theme, its colours).
+ */
+.code-view {
+	background-color: var(--color-bg-primary);
+	color: var(--color-text-primary);
+}
+
+.code-lines {
+	font-family: var(--code-font, var(--font-family-mono));
+	font-size: var(--code-size);
+	line-height: var(--code-line);
+}
+
+/*
  * Syntax colours for highlighted code (lib/code-highlight.ts). Copied from the
  * main app's chat/code-theme.css: highlight.js classes onto the shared terminal
  * palette from tokens.css, which has light variants, so a theme switch
