@@ -13,6 +13,7 @@ import { preferredTarget } from "../../shared/open-in";
 import type { CloseAction, CloseSettings } from "../../shared/window-close";
 import { getBridge } from "../bridge";
 import { MODES, ThemeSwatch } from "./AppearanceMenu";
+import { CodeViewGroup } from "./CodeViewSettings";
 import { AppIcon } from "./OpenInButton";
 import { NotificationsSection } from "./NotificationSettings";
 import { ServerSection } from "./ServerSettings";
@@ -230,24 +231,27 @@ function AppearanceSection() {
 	const settings = useThemeSettings();
 	const resolved = resolveMode(settings.mode);
 	return (
-		<SettingsGroup>
-			<SettingsRow label="Mode">
-				<Select
-					label="Mode"
-					value={settings.mode}
-					options={MODES.map(({ mode, label, Icon }) => ({ value: mode, label, icon: <Icon aria-hidden className="size-3.5 shrink-0" /> }))}
-					onValueChange={(mode) => setThemeMode(mode as ThemeMode)}
-				/>
-			</SettingsRow>
-			<SettingsRow label="Theme">
-				<Select
-					label="Theme"
-					value={settings.style}
-					options={THEMES.map((theme) => ({ value: theme.id, label: theme.label, icon: <ThemeSwatch theme={theme} mode={resolved} /> }))}
-					onValueChange={(style) => setThemeStyle(style as ThemeStyle)}
-				/>
-			</SettingsRow>
-		</SettingsGroup>
+		<>
+			<SettingsGroup>
+				<SettingsRow label="Mode">
+					<Select
+						label="Mode"
+						value={settings.mode}
+						options={MODES.map(({ mode, label, Icon }) => ({ value: mode, label, icon: <Icon aria-hidden className="size-3.5 shrink-0" /> }))}
+						onValueChange={(mode) => setThemeMode(mode as ThemeMode)}
+					/>
+				</SettingsRow>
+				<SettingsRow label="Theme">
+					<Select
+						label="Theme"
+						value={settings.style}
+						options={THEMES.map((theme) => ({ value: theme.id, label: theme.label, icon: <ThemeSwatch theme={theme} mode={resolved} /> }))}
+						onValueChange={(style) => setThemeStyle(style as ThemeStyle)}
+					/>
+				</SettingsRow>
+			</SettingsGroup>
+			<CodeViewGroup />
+		</>
 	);
 }
 

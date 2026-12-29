@@ -229,6 +229,10 @@ pub fn build(
                 .delete(pull_requests::detach_handler),
         )
         .route(
+            "/sessions/{id}/workspace/files",
+            get(sessions::workspace_files_handler),
+        )
+        .route(
             "/sessions/{id}/workspace/file",
             get(sessions::workspace_file_handler),
         )

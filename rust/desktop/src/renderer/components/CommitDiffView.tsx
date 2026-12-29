@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import type { GitCommitDetail, GitFile } from "../../shared/bridge";
 import { api } from "../lib/api";
 import type { CommitTab } from "../lib/chat-tabs";
+import { useCodeView } from "../lib/code-view";
 import { diffEdit, type DiffedEdit } from "../lib/diffed-edit";
 import { feedTime } from "../lib/inspector";
 import { fileChangeEdits, gitErrorText, shortSha, unchangedNote } from "../lib/workspace-git";
@@ -45,6 +46,7 @@ function CommitDiffView({ sessionId, tab }: { sessionId: string; tab: CommitTab 
 	const [data, setData] = useState<GitCommitDetail | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const scroller = useRef<HTMLDivElement>(null);
+	const view = useCodeView();
 
 	useEffect(() => {
 		let current = true;
@@ -70,7 +72,7 @@ function CommitDiffView({ sessionId, tab }: { sessionId: string; tab: CommitTab 
 				{data ? <span className="shrink-0">{`${data.filesTotal} ${data.filesTotal === 1 ? "file" : "files"}`}</span> : null}
 				<ChangeCounts additions={data?.additions} deletions={data?.deletions} />
 			</div>
-			<div ref={scroller} className="min-h-0 flex-1 overflow-auto">
+			<div ref={scroller} {...view} className="code-view min-h-0 flex-1 overflow-auto">
 				{error ? (
 					<LoadError message={error} />
 				) : !data ? (
@@ -83,7 +85,7 @@ function CommitDiffView({ sessionId, tab }: { sessionId: string; tab: CommitTab 
 							{data.merge ? <span>A merge commit, compared with its first parent.</span> : null}
 						</div>
 						{data.files.length === 0 ? <DiffNote>This commit changed no files.</DiffNote> : null}
-						<div className="w-max min-w-full pb-6 font-mono text-caption leading-5">
+						<div className="code-lines w-max min-w-full pb-6">
 							{data.files.map((file) => (
 								<CommitFile key={file.path} sessionId={sessionId} sha={sha} file={file} scroller={scroller} />
 							))}
@@ -150,7 +152,7 @@ function CommitFile({ sessionId, sha, file, scroller }: { sessionId: string; sha
 				<DiffLines diff={diff} numbers omittedNote="This file is binary or too large to show." unchangedNote={unchangedNote(diff.edit)} />
 			) : (
 				// About as tall as the diff will be, so the files below stay out of view until they are scrolled to.
-				<div style={{ minHeight: (changed + 6) * 20 }}>
+				<div style={{ minHeight: `calc(${changed + 6} * var(--code-line))` }}>
 					<Loading label="Loading the diff" />
 				</div>
 			)}

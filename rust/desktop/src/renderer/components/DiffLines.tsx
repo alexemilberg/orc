@@ -18,15 +18,15 @@ export const DiffLines = memo(function DiffLines({ diff, numbers, omittedNote, u
 			{rows.map((row, i) =>
 				row.kind === "gap" ? (
 					<div key={i} className="flex bg-card/50 text-passive select-none">
-						<span className="w-12 shrink-0" />
+						<span className="w-[7ch] shrink-0" />
 						<span className="px-2">{`⋯ ${row.count} unchanged ${row.count === 1 ? "line" : "lines"}`}</span>
 					</div>
 				) : (
 					<div key={i} className={cn("flex pr-6", row.kind === "add" && "bg-success/10", row.kind === "del" && "bg-error/10")}>
-						<span className="w-12 shrink-0 pr-2 text-right tabular-nums text-passive select-none">{numbers ? (row.kind === "del" ? row.oldNo : row.newNo) : ""}</span>
+						<span className="w-[7ch] shrink-0 pr-[1ch] text-right tabular-nums text-passive select-none">{numbers ? (row.kind === "del" ? row.oldNo : row.newNo) : ""}</span>
 						<span
 							aria-label={row.kind === "add" ? "Added" : row.kind === "del" ? "Removed" : undefined}
-							className={cn("w-5 shrink-0 text-center select-none", row.kind === "add" ? "text-success" : row.kind === "del" ? "text-error" : "text-passive")}
+							className={cn("w-[3ch] shrink-0 text-center select-none", row.kind === "add" ? "text-success" : row.kind === "del" ? "text-error" : "text-passive")}
 						>
 							{row.kind === "add" ? "+" : row.kind === "del" ? "−" : ""}
 						</span>

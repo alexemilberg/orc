@@ -309,6 +309,12 @@ export function createPreviewChats(emit: Emit) {
 				pulls.set(chat.view.id, prs);
 				return ok(200, { sessionId: chat.view.id, prs: structuredClone(prs), linkedPrs: [] });
 			}
+			if (parts[2] === "workspace" && parts[3] === "files" && req.method === "GET") {
+				const root = `${chat.view.workspace?.path}/`;
+				const changed = chat.conv.turns.flatMap((t) => t.diff?.files ?? []).filter((f) => f.status !== "deleted");
+				const files = [...new Set(changed.map((f) => f.path.replace(root, "")))].sort();
+				return ok(200, { files, filesTotal: files.length });
+			}
 			if (parts[2] === "workspace" && parts[3] === "file" && req.method === "GET") {
 				const path = new URLSearchParams(query).get("path") ?? "";
 				const edit = previewFileDiff(chat.conv, path).edits[0];
