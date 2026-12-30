@@ -80,7 +80,7 @@ export function BotsSidebar({ list, shown, daemonLabels }: { list: BotsState; /*
 									{open ? null : <span className="ml-auto text-passive tabular-nums">{section.bots.length}</span>}
 								</Pressable>
 								{open ? (
-									<ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+									<ul className="-mx-1.5 my-0 flex list-none flex-col p-0">
 										{section.bots.map((bot) => (
 											<BotRow key={bot.id} bot={bot} current={bot.id === shown?.id} host={daemonLabels?.get(daemonOf(bot.id))} onEdit={() => setEditing(bot)} onDelete={() => setDeleting(bot)} />
 										))}
@@ -120,7 +120,7 @@ function BotRow({ bot, current, host, onEdit, onDelete }: { bot: Bot; current: b
 						aria-label={`${bot.name}${STATUS_TEXT[status]}${bot.runningTasks ? `, ${tasks}` : ""}${unread ? ", unread" : ""}`}
 						title={bot.role ? `${bot.name} (${bot.role})` : bot.name}
 						onClick={() => selectBot(bot.id)}
-						className={cn("flex h-12 w-full items-center gap-2.5 rounded-md px-1.5", current ? "bg-interactive-active" : "hover:bg-interactive-hover")}
+						className={cn("flex h-12 w-full items-center gap-2.5 px-3 focus-visible:ring-inset", current ? "bg-interactive-active" : "hover:bg-interactive-hover")}
 					>
 						<BotAvatar look={botLook(bot)} size={32} status={status} />
 						<span className="flex min-w-0 flex-1 flex-col">

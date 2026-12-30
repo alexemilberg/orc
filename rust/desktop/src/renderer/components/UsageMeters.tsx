@@ -69,15 +69,19 @@ export function UsageMeters({ usage }: { usage: UsageState }) {
 	const fullestOf = groups.find((g) => g.view.kind === "limits" && fullest !== null && g.view.windows.includes(fullest));
 	const fullestLabel = fullest ? (only ? fullest.label : `${fullestOf?.name} · ${fullest.label}`) : "";
 	return (
-		<section aria-label="Usage" data-usage-meters="" className="shrink-0 border-t border-border px-3 py-1">
-			<div className="flex h-7 items-center gap-1.5">
+		<section aria-label="Usage" data-usage-meters="" className="shrink-0 border-t border-border">
+			{/* The toggle is the whole row; the refresh button lies over its right end. */}
+			<div className="relative">
 				<button
 					type="button"
 					aria-expanded={open}
 					aria-controls={open ? bodyId : undefined}
 					title={open ? "Hide usage" : "Show usage"}
 					onClick={toggle}
-					className="-ml-1.5 flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-muted-foreground outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+					className={cn(
+						"flex h-8 w-full min-w-0 items-center gap-1.5 px-3 text-left text-muted-foreground outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+						open && "pr-9",
+					)}
 				>
 					<ChevronRight aria-hidden size={12} className={cn("shrink-0 transition-[rotate] duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} />
 					<span className="text-caption">Usage</span>
@@ -97,14 +101,14 @@ export function UsageMeters({ usage }: { usage: UsageState }) {
 						title="Refresh usage"
 						onClick={usage.refresh}
 						disabled={usage.refreshing}
-						className="-mr-1.5"
+						className="absolute top-1/2 right-1.5 -translate-y-1/2"
 					>
 						<RefreshCw className={cn(usage.refreshing && "animate-spin motion-reduce:animate-none")} />
 					</Button>
 				) : null}
 			</div>
 			{open ? (
-				<div id={bodyId} className="mb-1.5 flex flex-col gap-3">
+				<div id={bodyId} className="flex flex-col gap-3 px-3 pt-1 pb-2.5">
 					{groups.map((group) => (
 						<div key={group.provider} data-usage-provider={group.provider}>
 							{only ? null : (

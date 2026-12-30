@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
+	ArrowRight,
 	Bot,
 	CalendarClock,
-	ChevronRight,
 	Code2,
 	Folder,
+	FolderOpen,
 	FolderPlus,
 	FolderTree,
 	FolderX,
@@ -12,7 +13,6 @@ import {
 	LoaderCircle,
 	MessageSquarePlus,
 	MessagesSquare,
-	Plus,
 	Settings,
 	SquareKanban,
 } from "lucide-react";
@@ -145,56 +145,43 @@ export function Sidebar({
 		const open = expanded.has(project.id);
 		const chats = shownByProject.get(project.id) ?? [];
 		const hasHidden = (sessionsByProject.get(project.id)?.length ?? 0) > chats.length;
-		const Icon = project.folderMissing ? FolderX : Folder;
+		const Icon = project.folderMissing ? FolderX : open ? FolderOpen : Folder;
 		return (
 			<li key={project.id}>
-				<div
-					className={cn(
-						"group/project flex h-8 items-center rounded-md text-control text-muted-foreground",
-						"hover:bg-interactive-hover hover:text-foreground",
-						selected && "bg-interactive-active text-foreground hover:bg-interactive-active",
-					)}
-				>
-					{/* The folder turns into a chevron under the pointer; it shows or hides the project's chats. */}
+				<div className="group/project relative -mx-1.5">
+					{/* The whole row shows or hides the project's chats, and the folder opens with it, as in the file tree. */}
 					<button
 						type="button"
 						aria-expanded={open}
-						aria-label={`${open ? "Hide" : "Show"} chats in ${project.name}`}
-						title={open ? "Hide chats" : "Show chats"}
-						onClick={() => toggle(project.id)}
-						className="grid size-7 shrink-0 place-items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
-					>
-						<Icon
-							aria-hidden
-							size={14}
-							className={cn("col-start-1 row-start-1 group-hover/project:opacity-0 group-has-[:focus-visible]/project:opacity-0", project.folderMissing && "text-passive")}
-						/>
-						<ChevronRight
-							aria-hidden
-							size={14}
-							className={cn(
-								"col-start-1 row-start-1 text-muted-foreground opacity-0 transition-[rotate] duration-150 ease-out group-hover/project:opacity-100 group-has-[:focus-visible]/project:opacity-100 motion-reduce:transition-none",
-								open && "rotate-90",
-							)}
-						/>
-					</button>
-					<button
-						type="button"
-						aria-current={selected ? "page" : undefined}
 						title={project.folderMissing ? `${project.path} (folder missing)` : project.path}
-						onClick={() => {
-							expand(project.id);
-							onSelect(project.id);
-						}}
-						className="flex h-full min-w-0 flex-1 items-center rounded-md pr-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						onClick={() => toggle(project.id)}
+						className={cn(
+							"flex h-8 w-full items-center gap-[7px] pr-3 pl-[13px] text-left text-control text-muted-foreground outline-none",
+							"group-hover/project:bg-interactive-hover group-hover/project:pr-9 group-hover/project:text-foreground group-has-[:focus-visible]/project:pr-9",
+							"focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+							selected && "bg-interactive-active text-foreground group-hover/project:bg-interactive-active",
+						)}
 					>
-						<span className="truncate">{project.name}</span>
+						<Icon aria-hidden size={14} className={cn("shrink-0", project.folderMissing && "text-passive")} />
+						<span className="min-w-0 truncate">{project.name}</span>
 						{project.folderMissing ? <span className="sr-only">(folder missing)</span> : null}
 					</button>
+					<div className="absolute inset-y-0 right-1.5 flex items-center opacity-0 group-hover/project:opacity-100 group-has-[:focus-visible]/project:opacity-100">
+						<Button
+							variant="quiet"
+							size="icon-xs"
+							aria-current={selected ? "page" : undefined}
+							aria-label={`Open ${project.name}`}
+							title="Open project page"
+							onClick={() => onSelect(project.id)}
+						>
+							<ArrowRight />
+						</Button>
+					</div>
 				</div>
 				{open ? (
 					chats.length > 0 ? (
-						<ul aria-label={`Chats in ${project.name}`} className="m-0 flex list-none flex-col gap-[5px] py-1">
+						<ul aria-label={`Chats in ${project.name}`} className="-mx-1.5 my-0 flex list-none flex-col py-1">
 							{chats.map((s) => {
 								const current = s.id === selectedSessionId;
 								const title = sessionTitle(s);
@@ -208,19 +195,19 @@ export function Sidebar({
 												title={`${title} (${statusText(s)})`}
 												onClick={() => onSelectSession(project.id, s.id)}
 												className={cn(
-													"flex h-8 w-full items-center gap-2 rounded-md pr-1.5 pl-7 text-left text-label text-muted-foreground outline-none",
-													"hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring group-hover/chat:text-foreground",
+													"flex h-8 w-full items-center gap-2 pr-3 pl-[22px] text-left text-label text-muted-foreground outline-none",
+													"hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset group-hover/chat:text-foreground",
 													!s.isTerminated && "group-hover/chat:pr-14 group-has-[:focus-visible]/chat:pr-14",
 													current
 														? "bg-interactive-active text-foreground hover:bg-interactive-active group-hover/chat:bg-interactive-active"
 														: (tint?.row ?? "hover:bg-interactive-hover group-hover/chat:bg-interactive-hover"),
 												)}
 											>
-												{/* On a coloured row the glyph takes the text colour; its own would vanish into the fill. */}
-												<SessionGlyph session={s} className={tint ? "text-current" : undefined} />
-												{/* Before the title, so it stays put when the row makes room for its actions. */}
+												<span className="min-w-0 flex-1 truncate">{title}</span>
+												{/* On a coloured row the glyphs take the text colour; their own would vanish into the fill.
+												    A quiet chat has no dot: only working and waiting are marked. */}
+												{s.status === "working" || s.status === "needs_input" ? <SessionGlyph session={s} className={tint ? "text-current" : undefined} /> : null}
 												<PullIcon prs={s.prs} className={tint ? "text-current" : undefined} />
-												<span className="truncate">{title}</span>
 											</button>
 											{!s.isTerminated ? <ChatRowActions session={s} title={title} tint={tint} /> : null}
 										</li>
@@ -229,7 +216,7 @@ export function Sidebar({
 							})}
 						</ul>
 					) : (
-						<p className="m-0 flex h-7 items-center pl-7 text-caption text-passive">{hasHidden ? "No open chats" : "No chats yet"}</p>
+						<p className="m-0 flex h-7 items-center pl-4 text-caption text-passive">{hasHidden ? "No open chats" : "No chats yet"}</p>
 					)
 				) : null}
 			</li>
@@ -242,7 +229,7 @@ export function Sidebar({
 			aria-current={schedulesSelected ? "page" : undefined}
 			onClick={onSchedules}
 			className={cn(
-				"flex h-8 w-full items-center gap-[7px] rounded-md pr-2.5 pl-[7px] text-control text-muted-foreground",
+				"flex h-8 w-full items-center gap-[7px] pr-4 pl-[13px] text-control text-muted-foreground focus-visible:ring-inset",
 				"hover:bg-interactive-hover hover:text-foreground",
 				schedulesSelected && "bg-interactive-active text-foreground hover:bg-interactive-active",
 			)}
@@ -279,7 +266,7 @@ export function Sidebar({
 				bots
 			) : chatMode ? (
 				<>
-					<div className="shrink-0 px-1.5 pb-1">{schedulesLink}</div>
+					<div className="shrink-0 pb-1">{schedulesLink}</div>
 					<div className="flex h-8 shrink-0 items-center justify-between pr-1.5 pl-3">
 						<span className="text-caption text-muted-foreground">Chats</span>
 						<Button variant="quiet" size="icon-xs" aria-label="New chat" title="New chat" onClick={onNewPlainChat} disabled={!ready}>
@@ -300,12 +287,12 @@ export function Sidebar({
 				</>
 			) : (
 				<>
-			<div className="shrink-0 px-1.5 pb-1">
+			<div className="shrink-0 pb-1">
 				<Pressable
 					aria-current={boardSelected ? "page" : undefined}
 					onClick={onBoard}
 					className={cn(
-						"flex h-8 w-full items-center gap-[7px] rounded-md pr-2.5 pl-[7px] text-control text-muted-foreground",
+						"flex h-8 w-full items-center gap-[7px] pr-4 pl-[13px] text-control text-muted-foreground focus-visible:ring-inset",
 						"hover:bg-interactive-hover hover:text-foreground",
 						boardSelected && "bg-interactive-active text-foreground hover:bg-interactive-active",
 					)}
@@ -334,13 +321,11 @@ export function Sidebar({
 					>
 						{flat ? <FolderTree /> : <ListIcon />}
 					</Button>
-					{flat ? (
-						<Button variant="quiet" size="icon-xs" aria-label="New chat" title="New chat" onClick={() => openNewChat()} disabled={!ready || projects.length === 0}>
-							<MessageSquarePlus />
-						</Button>
-					) : null}
+					<Button variant="quiet" size="icon-xs" aria-label="New chat" title="New chat" onClick={() => openNewChat()} disabled={!ready || projects.length === 0}>
+						<MessageSquarePlus />
+					</Button>
 					<Button variant="quiet" size="icon-xs" aria-label="Add project" title="Add project" onClick={onAdd} disabled={!ready || adding}>
-						{adding ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : flat ? <FolderPlus /> : <Plus />}
+						{adding ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <FolderPlus />}
 					</Button>
 				</div>
 			</div>
@@ -478,7 +463,7 @@ function PlainChats({
 		return <p className="m-0 px-1.5 py-1 text-caption text-passive">{sessions.length > 0 ? "No open chats" : "No chats yet"}</p>;
 	}
 	return (
-		<ul aria-label="Chats" className="m-0 flex list-none flex-col gap-[5px] p-0">
+		<ul aria-label="Chats" className="-mx-1.5 my-0 flex list-none flex-col p-0">
 			{chats.map((s) => {
 				const current = s.id === selectedSessionId;
 				const title = sessionTitle(s);
@@ -493,8 +478,8 @@ function PlainChats({
 								title={`${title} (${statusText(s)})${computer ? `\nOn ${computer}` : ""}`}
 								onClick={() => onSelect(s.id)}
 								className={cn(
-									"flex h-8 w-full items-center gap-2 rounded-md pr-1.5 pl-2 text-left text-label text-muted-foreground outline-none",
-									"hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring group-hover/chat:text-foreground",
+									"flex h-8 w-full items-center gap-2 pr-3 pl-3.5 text-left text-label text-muted-foreground outline-none",
+									"hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset group-hover/chat:text-foreground",
 									!s.isTerminated && "group-hover/chat:pr-14 group-has-[:focus-visible]/chat:pr-14",
 									current
 										? "bg-interactive-active text-foreground hover:bg-interactive-active group-hover/chat:bg-interactive-active"

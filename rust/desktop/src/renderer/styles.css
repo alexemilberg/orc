@@ -1142,18 +1142,18 @@ body {
 	}
 }
 
-/* A sidebar chat that is working (components/SidebarRecent.tsx): its side edges
-   breathe between a dim and a full hue, and a soft wash of the same hue fades
-   in and out just inside them, so a running chat reads as alive. The wash is a
+/* A sidebar chat that is working (components/SidebarRecent.tsx): its right edge
+   breathes between a dim and a full hue, and a soft wash of the same hue fades
+   in and out just inside it, so a running chat reads as alive. The wash is a
    pseudo-element, not a box-shadow, so it never fights the focus ring. With
-   reduced motion the edges stay steady. */
+   reduced motion the edge stays steady. */
 @keyframes working-edge {
 	0%,
 	100% {
-		border-inline-color: color-mix(in oklab, var(--color-tint-working) 40%, transparent);
+		border-right-color: color-mix(in oklab, var(--color-tint-working) 40%, transparent);
 	}
 	50% {
-		border-inline-color: var(--color-tint-working);
+		border-right-color: var(--color-tint-working);
 	}
 }
 
@@ -1176,10 +1176,7 @@ body {
 	content: "";
 	position: absolute;
 	inset: 0;
-	border-radius: inherit;
-	background:
-		linear-gradient(to right, color-mix(in oklab, var(--color-tint-working) 30%, transparent), transparent 14px),
-		linear-gradient(to left, color-mix(in oklab, var(--color-tint-working) 30%, transparent), transparent 14px);
+	background: linear-gradient(to left, color-mix(in oklab, var(--color-tint-working) 30%, transparent), transparent 14px);
 	pointer-events: none;
 	animation: working-wash 1.8s ease-in-out infinite;
 }

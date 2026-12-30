@@ -142,7 +142,7 @@ export function ChatInspector({
 				)}
 			</div>
 			{/* Keyed, so each view starts at its own top. */}
-			<div key={tab} className="min-h-0 flex-1 overflow-y-auto py-2">
+			<div key={tab} className="min-h-0 flex-1 overflow-y-auto pb-2">
 				{tab === "changes" ? (
 					<ChangesPanel key={session.id} session={session} active={!peek || peek.shown} refreshKey={gitKey} sections={sections} onToggleSection={onToggleSection} onOpenFile={onOpenUncommitted} onOpenCommit={onOpenCommit} />
 				) : tab === "files" ? (
@@ -228,7 +228,7 @@ function Overview({
 				{model.feed.length === 0 ? (
 					<Empty>Commands, edits and permission requests show up here.</Empty>
 				) : (
-					<ul className="m-0 flex list-none flex-col p-0">
+					<ul className="-mx-3 my-0 flex list-none flex-col p-0">
 						{model.feed.map((event) => (
 							<FeedRow key={event.key} event={event} onJump={onJump} />
 						))}
@@ -261,13 +261,13 @@ function RailFiles({ files, onOpenFile }: { files: ChangedFile[]; onOpenFile: (p
 	const shown = expanded ? files : files.slice(0, RAIL_FILES_SHOWN);
 	return (
 		<div className="flex flex-col">
-			<ul id={listId} className="m-0 flex list-none flex-col p-0">
+			<ul id={listId} className="-mx-3 my-0 flex list-none flex-col p-0">
 				{shown.map((file) => (
 					<li key={file.path} title={`${file.path}: show the diff`}>
 						<button
 							type="button"
 							onClick={() => onOpenFile(file.path)}
-							className="flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-label outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring"
+							className="flex h-7 w-full items-center gap-2 px-[18px] text-left text-label outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 						>
 							{file.running ? (
 								<span className="flex w-3.5 shrink-0 justify-center">
@@ -341,7 +341,7 @@ function FeedRow({ event, onJump }: { event: FeedEvent; onJump: (activityId: str
 			<span className="shrink-0 font-mono text-caption tabular-nums text-passive">{feedTime(event.at)}</span>
 		</>
 	);
-	const rowClass = "flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-label";
+	const rowClass = "flex h-7 w-full items-center gap-2 px-[18px] text-left text-label";
 	const activityId = event.activityId;
 	return (
 		<li title={event.label}>
@@ -349,7 +349,7 @@ function FeedRow({ event, onJump }: { event: FeedEvent; onJump: (activityId: str
 				<button
 					type="button"
 					onClick={() => onJump(activityId)}
-					className={cn(rowClass, "outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring")}
+					className={cn(rowClass, "outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset")}
 				>
 					{body}
 				</button>

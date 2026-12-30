@@ -131,7 +131,7 @@ export function PullRequests({
 		>
 			{attaching ? <AttachForm onAttach={(pr) => change(api.attachPullRequest(sessionId, pr))} onClose={() => setAttaching(false)} /> : null}
 			{prs.length > 0 ? (
-				<ul className="m-0 flex list-none flex-col p-0">
+				<ul className="-mx-3 my-0 flex list-none flex-col p-0">
 					{prs.map((pr, i) => (
 						<PullRow key={pr.url} pr={pr} name={names[i]} detaching={detaching !== null} onDetach={() => void detach(pr.url)} />
 					))}
@@ -165,7 +165,7 @@ function PullRow({ pr, name, detaching, onDetach }: { pr: PullRequest; name: str
 				target="_blank"
 				rel="noreferrer noopener"
 				title={[pr.title, `${pr.repo}#${pr.number} by ${pr.author || "a deleted account"}`, `${pr.sourceBranch} → ${pr.targetBranch}`, ...checks].join("\n")}
-				className="flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-label text-foreground no-underline outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring"
+				className="flex w-full items-start gap-2 px-[18px] py-1 text-label text-foreground no-underline outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 			>
 				<Glyph aria-hidden size={14} className={cn("mt-px shrink-0", PULL_TONE[pullTone(pr)])} />
 				<span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -191,7 +191,7 @@ function PullRow({ pr, name, detaching, onDetach }: { pr: PullRequest; name: str
 				title="Detach from this chat"
 				disabled={detaching}
 				onClick={onDetach}
-				className="absolute top-1 right-1 opacity-0 group-hover/pull:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5"
+				className="absolute top-1 right-4 opacity-0 group-hover/pull:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5"
 			>
 				<X />
 			</Button>
