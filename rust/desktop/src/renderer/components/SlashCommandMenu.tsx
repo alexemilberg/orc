@@ -209,7 +209,7 @@ function SlashCommandList({
 		<div
 			// Against the composer, as wide as it up to a readable line.
 			className={cn(
-				"absolute left-0 z-overlay settings-menu-surface w-full max-w-[min(480px,100%)]",
+				"absolute left-0 z-overlay settings-menu-surface w-full max-w-[min(480px,100%)] @max-[768px]:left-2 @max-[768px]:max-w-[min(480px,calc(100%-1rem))]",
 				placement === "above" ? "bottom-full mb-1.5" : "top-full mt-1.5",
 			)}
 			// The textarea keeps focus: a press here must not take it on its way to the click.

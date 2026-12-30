@@ -908,10 +908,14 @@ export function Composer({
 	};
 
 	return (
-		<div className="shrink-0 px-6 py-3">
-			<div className="mx-auto flex w-full max-w-[720px] flex-col gap-1.5">
+		// Below 768px the column (720px and its margins) no longer fits: rather than squeeze, the
+		// field takes the pane's whole width, square and flush. Measured on the pane, not the
+		// window, as the sidebars narrow it too. The margins and corners ease between the two; the
+		// focus ring is inset in both, since a ring cannot ease from outside to inside.
+		<div className="@container shrink-0">
+			<div className="mx-auto flex w-full max-w-[768px] flex-col gap-1.5 px-6 py-3 transition-[padding,gap] duration-panel ease-out motion-reduce:transition-none @max-[768px]:gap-0 @max-[768px]:p-0">
 				<div
-					className={cn("relative flex flex-col gap-1 rounded-lg bg-card p-2 focus-within:ring-2 focus-within:ring-ring", attachments.dragging && "ring-2 ring-ring")}
+					className={cn("relative flex flex-col gap-1 rounded-lg bg-card p-2 ring-inset transition-[border-radius] duration-panel ease-out motion-reduce:transition-none focus-within:ring-2 focus-within:ring-ring @max-[768px]:rounded-none", attachments.dragging && "ring-2 ring-ring")}
 					{...attachments.dropProps}
 				>
 					{slash.menu}
@@ -969,7 +973,7 @@ export function Composer({
 					</div>
 				</div>
 				{(error ?? attachments.error) ? (
-					<p role="alert" className="m-0 text-label text-destructive">
+					<p role="alert" className="m-0 text-label text-destructive @max-[768px]:px-3.5 @max-[768px]:py-2">
 						{error ?? attachments.error}
 					</p>
 				) : null}
