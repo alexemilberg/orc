@@ -26,6 +26,7 @@ import { daemonsLabel, overallState, StatusGlyph, statusLabel } from "./DaemonPa
 import { SessionGlyph, sessionTitle, statusText } from "./SessionStatus";
 import { sessionRowTint } from "../lib/session-tint";
 import { HostIcon } from "./HostIcon";
+import { PullIcon } from "./PullIcon";
 import { SidebarToggle } from "./SidebarToggle";
 import { ChatContextMenu } from "./ChatContextMenu";
 import { ChatRowActions, RecentChats } from "./SidebarRecent";
@@ -206,6 +207,7 @@ export function Sidebar({
 												{/* On a coloured row the glyphs take the text colour; their own would vanish into the fill.
 												    A quiet chat has no dot: only working and waiting are marked. */}
 												{s.status === "working" || s.status === "needs_input" ? <SessionGlyph session={s} className={tint ? "text-current" : undefined} /> : null}
+												<PullIcon prs={s.prs} className={tint ? "text-current" : undefined} />
 											</button>
 											{!s.isTerminated ? <ChatRowActions session={s} title={title} tint={tint} /> : null}
 										</li>

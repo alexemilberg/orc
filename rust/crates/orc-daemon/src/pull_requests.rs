@@ -8,8 +8,11 @@
 //! - `DELETE /api/v1/sessions/{id}/pr?url=`: detaches one; it is not attached
 //!   by its branch again.
 //!
+//! The chat lists carry each chat's in short ([`facts`]), and a change to those
+//! is a `session_updated` event.
+//!
 //! orc only reads from the hosts ([`crate::forge`]), and only when a client
-//! asks: nothing polls in the background.
+//! asks: the daemon does not poll.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,16 +23,19 @@ use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, Query, State as AppState};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use orc_store::Store;
 use orc_store::pull_requests::{self as store, AttachedPullRequest, source};
 use orc_store::sessions::{self, SessionRecord};
+use orc_store::{NewEvent, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
 use url::Url;
 
+use crate::chat::updated_event;
 use crate::envelope::ApiError;
-use crate::forge::{self, Forge, ForgeError, PullRequest, Repo, State};
+use crate::forge::{
+    self, CiState, Forge, ForgeError, Mergeability, PullRequest, Repo, Review, State,
+};
 use crate::git;
 
 pub struct PullRequests {
@@ -113,6 +119,65 @@ fn keep_link(
 
 fn parse_summary(summary: &str) -> Option<PullRequest> {
     serde_json::from_str(summary).ok()
+}
+
+/// The part of a stored summary that [`facts`] tells.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Facts {
+    number: u64,
+    state: State,
+    ci: CiFacts,
+    review: Review,
+    mergeability: Mergeability,
+    updated_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+struct CiFacts {
+    state: CiState,
+}
+
+/// Each chat's attached pull requests as last read, in short (the Go daemon's
+/// `SessionPRFacts`), by chat id; only one chat's with `session_id`.
+pub fn facts(
+    conn: &rusqlite::Connection,
+    session_id: Option<&str>,
+) -> anyhow::Result<HashMap<String, Vec<Value>>> {
+    let mut out: HashMap<String, Vec<Value>> = HashMap::new();
+    for (session, url, summary) in store::summaries(conn, session_id)? {
+        let Ok(pr) = serde_json::from_str::<Facts>(&summary) else {
+            continue;
+        };
+        out.entry(session).or_default().push(json!({
+            "url": url,
+            "number": pr.number,
+            "state": pr.state,
+            "ci": pr.ci.state,
+            "review": pr.review.decision,
+            "mergeability": pr.mergeability.state,
+            "reviewComments": false,
+            "updatedAt": pr.updated_at,
+        }));
+    }
+    Ok(out)
+}
+
+/// Runs a change to the chat's pull requests, and answers with the event that
+/// tells clients to read the chat again, if its [`facts`] are now others.
+fn changing<R>(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    change: impl FnOnce() -> anyhow::Result<R>,
+) -> anyhow::Result<(R, Vec<NewEvent>)> {
+    let before = facts(conn, Some(session_id))?;
+    let value = change()?;
+    let events = if facts(conn, Some(session_id))? == before {
+        Vec::new()
+    } else {
+        updated_event(conn, session_id)?
+    };
+    Ok((value, events))
 }
 
 /// Adds what the Go daemon's `SessionPRSummary` requires and orc does not
@@ -350,14 +415,16 @@ impl PullRequests {
             let id = session.id.clone();
             self.store
                 .write(move |c| {
-                    for (pr_id, mut row) in found {
-                        keep_link(c, &id, &pr_id, &mut row)?;
-                        store::attach_found(c, &id, &row)?;
-                    }
-                    for (url, summary) in &read {
-                        store::observe(c, &id, url, summary, Utc::now())?;
-                    }
-                    Ok(((), Vec::new()))
+                    changing(c, &id, || {
+                        for (pr_id, mut row) in found {
+                            keep_link(c, &id, &pr_id, &mut row)?;
+                            store::attach_found(c, &id, &row)?;
+                        }
+                        for (url, summary) in &read {
+                            store::observe(c, &id, url, summary, Utc::now())?;
+                        }
+                        Ok(())
+                    })
                 })
                 .await
                 .map_err(internal)?;
@@ -432,8 +499,10 @@ impl PullRequests {
         let session_id = session.id.clone();
         self.store
             .write(move |c| {
-                keep_link(c, &session_id, &pr.id, &mut row)?;
-                Ok((store::attach(c, &session_id, &row)?, Vec::new()))
+                changing(c, &session_id, || {
+                    keep_link(c, &session_id, &pr.id, &mut row)?;
+                    store::attach(c, &session_id, &row)
+                })
             })
             .await
             .map_err(internal)?;
@@ -490,8 +559,9 @@ impl PullRequests {
         let (detached, _) = self
             .store
             .write(move |c| {
-                let detached = store::detach(c, &session_id, &url, Utc::now())?;
-                Ok((detached, Vec::new()))
+                changing(c, &session_id, || {
+                    store::detach(c, &session_id, &url, Utc::now())
+                })
             })
             .await
             .map_err(internal)?;
@@ -947,6 +1017,58 @@ mod tests {
         s.forge.reads.lock().unwrap().clear();
         s.prs.list("app-1", true).await.unwrap();
         assert_eq!(*s.forge.reads.lock().unwrap(), [0; 0]);
+    }
+
+    #[tokio::test]
+    async fn chat_lists_follow_the_pull_requests() {
+        let s = setup().await;
+        let mut live = s.prs.store.subscribe();
+        let mut told = move || {
+            let mut count = 0;
+            while let Ok(event) = live.try_recv() {
+                assert_eq!(event.event_type, "session_updated");
+                assert_eq!(event.session_id.as_deref(), Some("app-1"));
+                count += 1;
+            }
+            count
+        };
+        let read = || async {
+            let all = s.prs.store.read(|c| facts(c, None)).await.unwrap();
+            all.get("app-1").cloned().unwrap_or_default()
+        };
+        s.prs.list("app-1", true).await.unwrap();
+        assert_eq!((read().await.len(), told()), (0, 0));
+
+        *s.forge.prs.lock().unwrap() = vec![pr(1, "orchestrator/app-1")];
+        s.prs.list("app-1", true).await.unwrap();
+        let prs = read().await;
+        assert_eq!(prs.len(), 1);
+        for (field, value) in [
+            ("url", json!("https://forge.test/acme/app/pr/1")),
+            ("number", json!(1)),
+            ("state", json!("open")),
+            ("ci", json!("unknown")),
+            ("review", json!("none")),
+            ("mergeability", json!("unknown")),
+            ("reviewComments", json!(false)),
+        ] {
+            assert_eq!(prs[0][field], value, "{field}");
+        }
+        assert_eq!(told(), 1);
+
+        // Reading the same again tells nobody.
+        s.prs.list("app-1", true).await.unwrap();
+        assert_eq!(told(), 0);
+
+        s.forge.prs.lock().unwrap()[0].state = State::Merged;
+        s.prs.list("app-1", true).await.unwrap();
+        assert_eq!(read().await[0]["state"], "merged");
+        assert_eq!(told(), 1);
+
+        s.prs.detach_named("app-1", "#1").await.unwrap();
+        assert_eq!((read().await.len(), told()), (0, 1));
+        attach(&s, "#1").await.unwrap();
+        assert_eq!((read().await.len(), told()), (1, 1));
     }
 
     #[test]

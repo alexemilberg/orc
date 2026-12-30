@@ -1,34 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CircleAlert, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, Plus, X } from "lucide-react";
+import { CircleAlert, LoaderCircle, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import type { PullRequest, SessionPullRequests } from "../../shared/bridge";
 import { useCoalescedLoader } from "../hooks";
 import { api, type ApiResult } from "../lib/api";
-import { pullErrorText, pullFacts, pullNames, pullTone, type PullTone } from "../lib/pull-requests";
+import { pullErrorText, pullFacts, pullNames, pullTone } from "../lib/pull-requests";
 import { ChangeCounts } from "./ChangeMarks";
+import { PULL_GLYPH, PULL_TONE } from "./PullIcon";
 import { Empty, Section } from "./RailSection";
 
 /** The hosts are asked at most this often, and again after this long while the rail shows. */
 const REFRESH_GAP_MS = 15_000;
 const POLL_MS = 60_000;
 
-const TONE: Record<PullTone, string> = {
-	bad: "text-error",
-	caution: "text-status-in-review",
-	running: "text-status-working",
-	good: "text-success",
-	merged: "text-status-merged",
-	neutral: "text-muted-foreground",
-};
-
-const GLYPH: Record<PullRequest["state"], typeof GitMerge> = {
-	open: GitPullRequest,
-	draft: GitPullRequestDraft,
-	merged: GitMerge,
-	closed: GitPullRequestClosed,
-};
 
 /**
  * The chat's pull requests. The daemon attaches those opened from the chat's
@@ -170,7 +156,7 @@ export function PullRequests({
 
 /** Opens the pull request in the browser; detaching is beside the link, not in it. */
 function PullRow({ pr, name, detaching, onDetach }: { pr: PullRequest; name: string; detaching: boolean; onDetach: () => void }) {
-	const Glyph = GLYPH[pr.state];
+	const Glyph = PULL_GLYPH[pr.state];
 	const checks = pr.ci.checks.filter((c) => c.status === "failed" || c.status === "cancelled").map((c) => `Failed: ${c.name}`);
 	return (
 		<li className="group/pull relative">
@@ -181,7 +167,7 @@ function PullRow({ pr, name, detaching, onDetach }: { pr: PullRequest; name: str
 				title={[pr.title, `${pr.repo}#${pr.number} by ${pr.author || "a deleted account"}`, `${pr.sourceBranch} → ${pr.targetBranch}`, ...checks].join("\n")}
 				className="flex w-full items-start gap-2 px-[18px] py-1 text-label text-foreground no-underline outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 			>
-				<Glyph aria-hidden size={14} className={cn("mt-px shrink-0", TONE[pullTone(pr)])} />
+				<Glyph aria-hidden size={14} className={cn("mt-px shrink-0", PULL_TONE[pullTone(pr)])} />
 				<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 					{/* Room for the detach button, which must not move the title. */}
 					<span className="truncate pr-6">{pr.title}</span>
@@ -189,7 +175,7 @@ function PullRow({ pr, name, detaching, onDetach }: { pr: PullRequest; name: str
 						<span className="flex min-w-0 flex-1 flex-wrap gap-x-2">
 							<span className="font-mono break-all tabular-nums">{name}</span>
 							{pullFacts(pr).map((fact) => (
-								<span key={fact.label} className={TONE[fact.tone]}>
+								<span key={fact.label} className={PULL_TONE[fact.tone]}>
 									{fact.label}
 								</span>
 							))}

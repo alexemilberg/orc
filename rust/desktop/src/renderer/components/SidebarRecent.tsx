@@ -8,6 +8,8 @@ import { sessionTitle, statusText } from "./SessionStatus";
 import { sessionRowTint, type RowTint } from "../lib/session-tint";
 import { ChatContextMenu } from "./ChatContextMenu";
 import { HostIcon } from "./HostIcon";
+import { PullIcon } from "./PullIcon";
+import { pullLine } from "../lib/pull-requests";
 import { archiveChat, setChatFinished, unarchiveChat } from "./EndChat";
 import { endsAtLabel } from "../lib/ended-chats";
 import { isPlainChat } from "../lib/app-mode";
@@ -123,7 +125,7 @@ export function RecentChats({
 							<button
 								type="button"
 								aria-current={current ? "page" : undefined}
-								aria-label={`${title}, in ${project}${daemon ? ` on ${daemon}` : ""}`}
+								aria-label={[`${title}, in ${project}${daemon ? ` on ${daemon}` : ""}`, ...(s.prs ?? []).map(pullLine)].join("; ")}
 								title={`${project}${daemon ? ` (${daemon})` : ""}\n${title} (${statusText(s)})`}
 								onClick={() => onSelectSession(s.projectId, s.id)}
 								className={cn(
@@ -151,6 +153,8 @@ export function RecentChats({
 									/>
 									<span className="truncate">{project}</span>
 									{daemon ? <HostIcon id={s.projectId} name={daemon} /> : null}
+									{/* On a coloured row it takes the row's text colour, as the status glyph does. */}
+									<PullIcon prs={s.prs} className={tint ? "text-current" : undefined} />
 								</span>
 								{/* No status glyph here: the right edge, the row's fill and its tooltip carry the status. */}
 								<span className="w-full min-w-0 truncate text-label font-semibold">{title}</span>

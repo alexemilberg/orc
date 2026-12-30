@@ -49,6 +49,24 @@ pub fn list(conn: &Connection, session_id: &str) -> Result<Vec<AttachedPullReque
         .context("list attached pull requests")
 }
 
+/// The chat, link and summary of every attached pull request (one chat's with
+/// `session_id`), in the order they were attached.
+pub fn summaries(
+    conn: &Connection,
+    session_id: Option<&str>,
+) -> Result<Vec<(String, String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT session_id, url, summary FROM session_pull_requests
+         WHERE (?1 IS NULL OR session_id = ?1) AND detached_at IS NULL
+         ORDER BY attached_at, rowid",
+    )?;
+    let rows = stmt.query_map([session_id], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .context("list attached pull request summaries")
+}
+
 /// The link and summary of every pull request the chat has or had attached.
 pub fn known(conn: &Connection, session_id: &str) -> Result<Vec<(String, String)>> {
     let mut stmt =

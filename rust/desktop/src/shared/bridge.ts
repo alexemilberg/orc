@@ -225,7 +225,20 @@ export interface SessionView {
 		/** On a bot's background task: the bot's id. */
 		botId?: string;
 	};
+	/** The attached pull requests as last read, in the order they were attached. An older daemon always says none. */
+	prs?: SessionPull[];
 	createdAt: string;
+	updatedAt: string;
+}
+
+/** A chat's pull request in short, as the chat lists carry it (`SessionPRFacts`). */
+export interface SessionPull {
+	url: string;
+	number: number;
+	state: PullRequest["state"];
+	ci: PullRequest["ci"]["state"];
+	review: PullRequest["review"]["decision"];
+	mergeability: PullRequest["mergeability"]["state"];
 	updatedAt: string;
 }
 

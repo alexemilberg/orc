@@ -82,7 +82,7 @@ are listed in this file.
 | `GET /api/v1/agents/accounts[?refresh=true]` | token | `AgentAccountsResponse` with `device-claude` and, where Codex is installed, `device-codex`: each one's plan and usage limits. See [Usage limits](#usage-limits) |
 | `GET /api/v1/events` | token | SSE change stream: `?after=<seq>\|latest`, `Last-Event-ID`, `cursor` and `heartbeat` frames, `X-Orc-Event-After` |
 | `POST /api/v1/sessions` | token | `SpawnSessionRequest` (`projectId`, `prompt`, `displayName`, `harness`, `mode`) → 201 `{session, promptBytes, systemPromptBytes}`. Rust-only `kind`: `code` (the default) or `chat` for a plain chat: no `projectId` and no worktree, id `chat-<n>`, run in `<data>/chats/<id>` (removed when the chat ends), `workspace.kind` `chat`, `projectId` `""`. Its Claude Code has web search, web fetch and Read (attached files only; the driver refuses any other) as its only tools, and a chat system prompt; only `claude-code` runs plain chats (400 `HARNESS_NOT_SUPPORTED`); another `kind` is 400 `KIND_NOT_SUPPORTED`. Rust-only `attachments` and `files` go with the first message, as in `.../conversation/messages`; `prompt` may then be left out. Rust-only `timeZone` and `locale` as in `.../conversation/messages` |
-| `GET /api/v1/sessions[?project=]` | token | `{sessions: ControllersSessionView[]}`, newest first |
+| `GET /api/v1/sessions[?project=]` | token | `{sessions: ControllersSessionView[]}`, newest first. `prs` has each chat's attached pull requests in short (`SessionPRFacts`), as last read; a change to them is a `session_updated` event |
 | `GET /api/v1/sessions/{id}` | token | `{session}` |
 | `DELETE /api/v1/sessions/{id}` | token | Ends the chat: stops the agent, cancels open work. `{ok: true, sessionId}` |
 | `POST /api/v1/sessions/{id}/done`, `DELETE .../done` | token | Rust-only: marks the chat done (the desktop calls it archived) or reopens it → `{session}`. Only a label: the agent keeps running, and a message reopens the chat. It calls off a scheduled end (`.../finish`): the two are exclusive. While set the view has `doneAt`, and `status` is `done` unless the agent is working or asking. An ended chat cannot be marked done (409 `SESSION_TERMINATED`) |
@@ -749,9 +749,16 @@ conflicts and size. orc only reads from the code host.
 - **Detached** ones stay detached: only attaching one (by hand or by the agent)
   brings it back.
 
-Hosts are asked only while the Changes view shows (when it opens, after the
-agent's steps, on window focus and every minute; at most every 15 seconds).
-Nothing polls in the background, and a merged pull request is not read again.
+The desktop's sidebar shows each chat's as an icon: the shape is its state, the
+colour what most needs someone, and the tooltip says both. With several it is
+the open one that most needs someone; the tooltip lists them all.
+
+Hosts are asked only when a client wants it; the daemon does not poll. The
+desktop asks while the Changes view shows (when it opens, after the agent's
+steps, on window focus and every minute; at most every 15 seconds), and while
+the sidebar shows, about its open chats one at a time (once the agent stops,
+every minute while it works, every 2 minutes with an open pull request, else
+every 10). A hidden window asks nothing. A merged pull request is not read again.
 What was last read is stored, so it still shows when the host is unreachable.
 
 GitHub (`github.com`) is the only host so far. It is read through the
