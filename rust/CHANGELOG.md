@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.49.2](https://github.com/alexemilberg/orc/compare/orc-v0.49.1...orc-v0.49.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **desktop:** make the settings window a fixed, near full-screen size ([7f3efc9](https://github.com/alexemilberg/orc/commit/7f3efc91f90a45c28f98a5fac497feb42fc8a511))
+* **desktop:** make the settings window a fixed, near full-screen size ([ca7ad6a](https://github.com/alexemilberg/orc/commit/ca7ad6a8dc0ef230296896c81b22bd1c287bc77f))
+
 ## [0.49.1](https://github.com/alexemilberg/orc/compare/orc-v0.49.0...orc-v0.49.1) (2026-12-30)
 
 
