@@ -80,7 +80,7 @@ jobs:
 
       - if: steps.ready.outputs.ready == 'true'
         id: release
-        uses: googleapis/release-please-action@v4
+        uses: googleapis/release-please-action@v5
         with:
           token: ${{ env.GH_TOKEN }}
           config-file: release-please-config.json
@@ -88,27 +88,41 @@ jobs:
           target-branch: main
 
       # The open release pull request, new or left from an earlier run (one on
-      # hold, or one a merge failed for).
+      # hold, or one a merge failed for). GitHub's list takes a moment to show a
+      # new one, so take the number from release-please when it gives one.
       - if: steps.ready.outputs.ready == 'true'
         id: pr
         name: Find the release pull request
+        env:
+          RELEASE_PLEASE_PR: ${{ steps.release.outputs.pr }}
         run: |
           set -euo pipefail
-          gh pr list --repo "$GITHUB_REPOSITORY" --state open --label "autorelease: pending" \
-            --json number,headRefName,labels \
-            --jq '[.[] | select(.headRefName | startswith("release-please--"))] | first // empty |
-              "number=\(.number)\nbranch=\(.headRefName)\nhold=\(any(.labels[]; .name == "autorelease: hold"))"' \
-            >> "$GITHUB_OUTPUT"
+          number=""
+          if [ -n "$RELEASE_PLEASE_PR" ]; then
+            number="$(jq -r '.number // empty' <<< "$RELEASE_PLEASE_PR")"
+          fi
+          if [ -z "$number" ]; then
+            number="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --label "autorelease: pending" \
+              --json number,headRefName \
+              --jq '[.[] | select(.headRefName | startswith("release-please--"))] | first // empty | .number')"
+          fi
+          if [ -z "$number" ]; then
+            echo "No open release pull request."
+            exit 0
+          fi
+          gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json number,headRefName,labels \
+            --jq '"number=\(.number)\nbranch=\(.headRefName)\nhold=\(any(.labels[]; .name == "autorelease: hold"))"' |
+            tee -a "$GITHUB_OUTPUT"
 
       # The pull request must leave every version file in step, or the release
       # after it would fail.
       - if: steps.pr.outputs.number
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.pr.outputs.branch }}
 
       - if: steps.pr.outputs.number
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
 
