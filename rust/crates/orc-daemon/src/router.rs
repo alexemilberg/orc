@@ -234,7 +234,9 @@ pub fn build(
         )
         .route(
             "/sessions/{id}/workspace/file",
-            get(sessions::workspace_file_handler),
+            get(sessions::workspace_file_handler)
+                .put(sessions::save_workspace_file_handler)
+                .layer(DefaultBodyLimit::max(crate::workspace_git::MAX_SAVE_BODY)),
         )
         .route(
             "/sessions/{id}/workspace/git",

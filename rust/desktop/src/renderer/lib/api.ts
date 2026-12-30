@@ -223,6 +223,9 @@ export const api = {
 	getWorkspaceFiles: (id: string) => onSession<WorkspaceFiles>(id, "GET", "/workspace/files"),
 	/** Any file in the worktree, as it is now. */
 	readWorkspaceFile: (id: string, path: string) => onSession<WorkspaceFileText>(id, "GET", `/workspace/file?path=${encodeURIComponent(path)}`),
+	/** Saves an edited file, unless it no longer has `baseText`, the text the edit started from. */
+	saveWorkspaceFile: (id: string, path: string, edit: { baseText: string; text: string }) =>
+		onSession<WorkspaceFileText>(id, "PUT", `/workspace/file?path=${encodeURIComponent(path)}`, edit),
 	/** One commit's message and the files it changed. */
 	getWorkspaceCommit: (id: string, sha: string) => onSession<GitCommitDetail>(id, "GET", `/workspace/git/commit?sha=${encodeURIComponent(sha)}`),
 	/** One of a commit's files, before and after it. */

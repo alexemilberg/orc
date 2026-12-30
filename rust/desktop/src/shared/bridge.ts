@@ -356,6 +356,8 @@ export interface WorkspaceFiles {
 
 /** A file in the chat's folder as it is now (`.../workspace/file`). */
 export interface WorkspaceFileText {
+	/** Instead of `text` for an image; an SVG is text. */
+	image?: ImageContent;
 	/** Relative to the folder. */
 	path: string;
 	text?: string;

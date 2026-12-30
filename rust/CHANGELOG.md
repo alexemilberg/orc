@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.46.0](https://github.com/alexemilberg/orc/compare/orc-v0.45.0...orc-v0.46.0) (2026-12-30)
+
+
+### Features
+
+* **rust:** view images, and edit and preview markdown, in the file tab ([ad4082c](https://github.com/alexemilberg/orc/commit/ad4082c5e8304db13d8bfe585399ff53a3aba34d))
+* **rust:** view images, and edit and preview markdown, in the file tab ([f624871](https://github.com/alexemilberg/orc/commit/f624871a869ef80bace8662fc8c3ddbe58d36b6b))
+
+
+### Bug Fixes
+
+* **rust:** show the whole file tree of a large repository ([0072840](https://github.com/alexemilberg/orc/commit/0072840b7b4bcc210e0501c1d51fc22b0cbcac98))
+
 ## [0.45.0](https://github.com/alexemilberg/orc/compare/orc-v0.44.0...orc-v0.45.0) (2026-12-29)
 
 

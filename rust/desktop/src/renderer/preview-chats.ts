@@ -13,6 +13,7 @@ import type {
 	FileDiffResponse,
 	FileEdit,
 	GitCommitDetail,
+	ImageContent,
 	ModelsResponse,
 	PullRequest,
 	SessionView,
@@ -74,6 +75,23 @@ function view(id: string, projectId: string, displayName: string, status = "idle
 		updatedAt: now(),
 	};
 }
+
+/** Files every preview chat has besides those its agent changed. Saving changes them until a reload. */
+const workspaceFiles = new Map<string, { text?: string; image?: ImageContent }>([
+	[
+		"docs/guide.md",
+		{
+			text: [
+				"---", "title: Guide", "---", "", "# Greeter guide", "", "<!-- Keep this short. -->", "Greets people **by name**, see [the library](../src/lib.rs) or [usage](#usage).", "",
+				"![The logo](img/logo.svg)", "![Build](https://example.com/badge.svg)", "", "## Usage", "", "```rust", "println!(\"{}\", greet(\"orc\"));", "```", "",
+				"A longer paragraph, so that a line wraps in the editor beside the preview and the numbers still stand at the first row of each line.", "",
+				"- [x] Greet", "- [ ] Wave", "", "| Name | Greeting |", "| --- | --- |", "| orc | Hello, orc |", "", "### Notes", "", "> Quoted, with *emphasis* and `code`.", "",
+			].join("\n"),
+		},
+	],
+	["docs/img/logo.svg", { text: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120"><rect width="240" height="120" rx="16" fill="#3b82f6"/><circle cx="80" cy="60" r="16" fill="#fff"/><circle cx="160" cy="60" r="16" fill="#fff"/></svg>\n' }],
+	["docs/img/dot.png", { image: { mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM/xkYGBgAHfMD/ZOwCXkAAAAASUVORK5CYII=" } }],
+]);
 
 const REPLY = [
 	"Here is what I found in `src/lib.rs`:\n\n",
@@ -319,14 +337,23 @@ export function createPreviewChats(emit: Emit) {
 			if (parts[2] === "workspace" && parts[3] === "files" && req.method === "GET") {
 				const root = `${chat.view.workspace?.path}/`;
 				const changed = chat.conv.turns.flatMap((t) => t.diff?.files ?? []).filter((f) => f.status !== "deleted");
-				const files = [...new Set(changed.map((f) => f.path.replace(root, "")))].sort();
+				const files = [...new Set([...changed.map((f) => f.path.replace(root, "")), ...workspaceFiles.keys()])].sort();
 				return ok(200, { files, filesTotal: files.length });
 			}
 			if (parts[2] === "workspace" && parts[3] === "file" && req.method === "GET") {
 				const path = new URLSearchParams(query).get("path") ?? "";
+				const own = workspaceFiles.get(path);
+				if (own) return ok(200, { path, ...own });
 				const edit = previewFileDiff(chat.conv, path).edits[0];
 				const text = edit?.status === "deleted" ? undefined : edit?.newText;
 				if (text === undefined) return ok(404, { error: "not_found", code: "FILE_NOT_FOUND", message: "This chat's folder has no such file." });
+				return ok(200, { path, text });
+			}
+			if (parts[2] === "workspace" && parts[3] === "file" && req.method === "PUT") {
+				const path = new URLSearchParams(query).get("path") ?? "";
+				const { text, baseText } = req.body as { text: string; baseText: string };
+				if (workspaceFiles.get(path)?.text !== baseText) return ok(409, { error: "conflict", code: "FILE_CHANGED", message: "This file changed since you opened it." });
+				workspaceFiles.set(path, { text });
 				return ok(200, { path, text });
 			}
 			if (parts[2] === "workspace" && parts[3] === "git" && req.method === "GET") {

@@ -12,15 +12,19 @@
 //! - `GET /api/v1/sessions/{id}/workspace/files`: the paths of all the folder's
 //!   files but those git ignores, for the desktop's file tree.
 //! - `GET /api/v1/sessions/{id}/workspace/file?path=`: any file in the folder
-//!   as it is now, changed or not, for the desktop's file tab.
+//!   as it is now, changed or not, for the desktop's file tab. An image comes
+//!   as its bytes.
+//! - `PUT /api/v1/sessions/{id}/workspace/file?path=`: saves a text file the
+//!   user edited there, unless it changed since they opened it.
 //!
-//! Only reads: no fetch, and no optional locks, so it never gets in the way of
+//! Git is only read: no fetch, and no optional locks, so it never gets in the way of
 //! the agent's own git commands. The base is as fresh as the last fetch.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use serde::Serialize;
 
 use crate::git;
@@ -30,10 +34,15 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_FILES: usize = 500;
 const MAX_COMMITS: usize = 200;
 /// The most paths in the file tree's list.
-const MAX_TREE_FILES: usize = 20_000;
+const MAX_TREE_FILES: usize = 100_000;
 /// A file with more text than this on either side is not sent, and an
 /// untracked one is listed without a line count.
 const MAX_FILE_TEXT: usize = 1024 * 1024;
+/// The largest image sent for the file tab.
+const MAX_IMAGE: u64 = 20 * 1024 * 1024;
+/// The largest save request: the text before and after, each up to
+/// [`MAX_FILE_TEXT`], with room for JSON's escapes.
+pub const MAX_SAVE_BODY: usize = 8 * MAX_FILE_TEXT;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Base {
@@ -425,12 +434,49 @@ pub async fn list_files(dir: &Path) -> Result<FileList, String> {
     }
     Ok(FileList {
         files_total: files.len(),
-        files: files
+        files: shorten(files, MAX_TREE_FILES)
             .into_iter()
-            .take(MAX_TREE_FILES)
             .map(str::to_string)
             .collect(),
     })
+}
+
+/// At most `max` of the sorted paths. The largest top-level folders lose
+/// their last files, down to one common size, so that one huge folder (vendored
+/// repositories, say) does not hide everything sorted after it.
+fn shorten(files: BTreeSet<&str>, max: usize) -> Vec<&str> {
+    if files.len() <= max {
+        return files.into_iter().collect();
+    }
+    // A file at the top is an entry of one.
+    fn top(path: &str) -> &str {
+        path.split_once('/').map_or(path, |(folder, _)| folder)
+    }
+    let mut sizes: HashMap<&str, usize> = HashMap::new();
+    for path in &files {
+        *sizes.entry(top(path)).or_default() += 1;
+    }
+    // From the smallest up, each entry may take an equal share of what is left.
+    let mut ascending: Vec<usize> = sizes.values().copied().collect();
+    ascending.sort_unstable();
+    let (mut left, mut share) = (max, 0);
+    for (i, size) in ascending.iter().enumerate() {
+        share = (left / (ascending.len() - i)).max(1);
+        if *size > share {
+            break;
+        }
+        left = left.saturating_sub(*size);
+    }
+    let mut taken: HashMap<&str, usize> = HashMap::new();
+    files
+        .into_iter()
+        .filter(|path| {
+            let taken = taken.entry(top(path)).or_default();
+            *taken += 1;
+            *taken <= share
+        })
+        .take(max)
+        .collect()
 }
 
 /// A file in the folder, as it is now.
@@ -440,9 +486,35 @@ pub struct FileText {
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// Binary, or over [`MAX_FILE_TEXT`].
+    /// Instead of `text` for an image. An SVG is text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<FileImage>,
+    /// Another binary, or over [`MAX_FILE_TEXT`] ([`MAX_IMAGE`] for an image).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub omitted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileImage {
+    pub mime_type: &'static str,
+    /// Base64.
+    pub data: String,
+}
+
+/// The type of an image the desktop can draw, by the file's name.
+fn image_type(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "png" | "apng" => "image/png",
+        "jpg" | "jpeg" | "jfif" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        _ => return None,
+    })
 }
 
 /// Why [`read_file`] gives no file.
@@ -456,8 +528,9 @@ pub enum ReadError {
     Unreadable,
 }
 
-/// Reads a file by its path, relative to the folder or absolute inside it.
-pub fn read_file(dir: &Path, path: &str) -> Result<FileText, ReadError> {
+/// Finds a file by its path, relative to the folder or absolute inside it:
+/// where it really is, and its path relative to the folder.
+fn find_file(dir: &Path, path: &str) -> Result<(PathBuf, String), ReadError> {
     // The path may come from an agent's reply: never let it reach a network
     // share, which merely looking up would sign in to on Windows.
     if path.starts_with(['/', '\\']) && path[1..].starts_with(['/', '\\']) {
@@ -472,15 +545,78 @@ pub fn read_file(dir: &Path, path: &str) -> Result<FileText, ReadError> {
     if !full.is_file() {
         return Err(ReadError::NotAFile);
     }
+    let relative = relative
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    Ok((full, relative))
+}
+
+/// Reads a file by its path, relative to the folder or absolute inside it.
+pub fn read_file(dir: &Path, path: &str) -> Result<FileText, ReadError> {
+    let (full, path) = find_file(dir, path)?;
+    if let Some(mime_type) = image_type(&full) {
+        let image = read_image(&full, mime_type).map_err(|_| ReadError::Unreadable)?;
+        return Ok(FileText {
+            path,
+            text: None,
+            omitted: image.is_none(),
+            image,
+        });
+    }
     let text = try_read_small(&full).map_err(|_| ReadError::Unreadable)?;
     Ok(FileText {
-        path: relative
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/"),
+        path,
         omitted: text.is_none(),
         text,
+        image: None,
+    })
+}
+
+fn read_image(path: &Path, mime_type: &'static str) -> std::io::Result<Option<FileImage>> {
+    if std::fs::metadata(path)?.len() > MAX_IMAGE {
+        return Ok(None);
+    }
+    Ok(Some(FileImage {
+        mime_type,
+        data: BASE64_STANDARD.encode(std::fs::read(path)?),
+    }))
+}
+
+/// Why [`save_file`] saved nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveError {
+    Find(ReadError),
+    /// It no longer has the text the edit started from.
+    Changed,
+    /// Its bytes are not UTF-8, so what the user saw is not all it holds.
+    NotText,
+    /// The new text is over [`MAX_FILE_TEXT`]: it could not be opened again.
+    TooLarge,
+    /// It is there, but writing it failed (no permission, or locked).
+    Unwritable,
+}
+
+/// Replaces a text file's `base`, as [`read_file`] gave it, with `text`. It
+/// must still hold `base`, so that what the agent wrote since is never lost.
+/// The file is written in place, which keeps its permissions.
+pub fn save_file(dir: &Path, path: &str, base: &str, text: &str) -> Result<FileText, SaveError> {
+    let (full, path) = find_file(dir, path).map_err(SaveError::Find)?;
+    if text.len() > MAX_FILE_TEXT {
+        return Err(SaveError::TooLarge);
+    }
+    let now = std::fs::read(&full).map_err(|_| SaveError::Find(ReadError::Unreadable))?;
+    let now = String::from_utf8(now).map_err(|_| SaveError::NotText)?;
+    if now != base {
+        return Err(SaveError::Changed);
+    }
+    std::fs::write(&full, text).map_err(|_| SaveError::Unwritable)?;
+    Ok(FileText {
+        path,
+        text: Some(text.to_string()),
+        image: None,
+        omitted: false,
     })
 }
 
@@ -843,6 +979,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_huge_folder_does_not_hide_the_others() {
+        let files = || {
+            BTreeSet::from([
+                ".big/1", ".big/2", ".big/3", ".big/4", "README", "app/1", "app/2", "lib/1",
+                "lib/2", "lib/3",
+            ])
+        };
+        assert_eq!(shorten(files(), 10).len(), 10);
+        assert_eq!(
+            shorten(files(), 8),
+            [
+                ".big/1", ".big/2", "README", "app/1", "app/2", "lib/1", "lib/2"
+            ]
+        );
+        // More entries at the top than fit.
+        assert_eq!(shorten(files(), 3), [".big/1", "README", "app/1"]);
+    }
+
     #[tokio::test]
     async fn lists_the_folders_files_without_ignored_ones() {
         let (_tmp, dir) = repo();
@@ -908,6 +1063,69 @@ mod tests {
         ] {
             assert_eq!(read_file(&dir, path), Err(ReadError::Outside), "{path}");
         }
+    }
+
+    #[test]
+    fn an_image_is_sent_as_its_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        write(dir, "a.PNG", "\x01\x02\0");
+        write(dir, "a.svg", "<svg/>");
+        let png = read_file(dir, "a.PNG").unwrap();
+        let image = png.image.unwrap();
+        assert_eq!(
+            (image.mime_type, image.data.as_str()),
+            ("image/png", "AQIA")
+        );
+        assert_eq!((png.text, png.omitted), (None, false));
+        let svg = read_file(dir, "a.svg").unwrap();
+        assert_eq!((svg.text.as_deref(), svg.image), (Some("<svg/>"), None));
+
+        let big = std::fs::File::create(dir.join("big.png")).unwrap();
+        big.set_len(MAX_IMAGE + 1).unwrap();
+        let big = read_file(dir, "big.png").unwrap();
+        assert_eq!((big.image, big.omitted), (None, true));
+    }
+
+    #[test]
+    fn saves_a_file_only_over_the_text_it_was_edited_from() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("work");
+        write(&dir, "a.md", "one\r\n");
+        write(tmp.path(), "secret.txt", "no\n");
+        let on_disk = || std::fs::read_to_string(dir.join("a.md")).unwrap();
+
+        let saved = save_file(&dir, "a.md", "one\r\n", "two\r\n").unwrap();
+        assert_eq!(saved, read_file(&dir, "a.md").unwrap());
+        assert_eq!(on_disk(), "two\r\n");
+
+        assert_eq!(
+            save_file(&dir, "a.md", "one\r\n", "three\n"),
+            Err(SaveError::Changed)
+        );
+        let long = "x".repeat(MAX_FILE_TEXT + 1);
+        assert_eq!(
+            save_file(&dir, "a.md", "two\r\n", &long),
+            Err(SaveError::TooLarge)
+        );
+        assert_eq!(on_disk(), "two\r\n");
+
+        // Read with replacement characters, which must not be written back.
+        std::fs::write(dir.join("latin.md"), b"caf\xe9").unwrap();
+        let seen = read_file(&dir, "latin.md").unwrap().text.unwrap();
+        assert_eq!(
+            save_file(&dir, "latin.md", &seen, "x"),
+            Err(SaveError::NotText)
+        );
+        // It neither makes files nor reaches out of the folder.
+        assert_eq!(
+            save_file(&dir, "new.md", "", "x"),
+            Err(SaveError::Find(ReadError::NotFound))
+        );
+        assert_eq!(
+            save_file(&dir, "../secret.txt", "no\n", "x"),
+            Err(SaveError::Find(ReadError::Outside))
+        );
     }
 
     #[cfg(windows)]
