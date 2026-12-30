@@ -1347,6 +1347,7 @@ dependencies = [
  "anyhow",
  "async-imap",
  "axum",
+ "base64 0.23.1",
  "chrono",
  "chrono-tz",
  "croner",

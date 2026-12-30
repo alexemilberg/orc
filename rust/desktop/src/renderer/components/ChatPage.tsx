@@ -147,14 +147,16 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 				.join(","),
 		[conversation?.activities],
 	);
-	// Any finished step (a command may commit) or turn can change what git says.
+	const [saves, setSaves] = useState(0);
+	// Any finished step (a command may commit) or turn can change what git says, and so does saving a file.
 	const gitKey = useMemo(
 		() =>
 			[
 				...(conversation?.activities ?? []).filter((a) => a.activityKind !== "reasoning" && a.activityKind !== "plan").map((a) => `${a.id}:${a.status}`),
 				...(conversation?.turns ?? []).map((t) => `${t.id}:${t.state}`),
+				saves,
 			].join(","),
-		[conversation?.activities, conversation?.turns],
+		[conversation?.activities, conversation?.turns, saves],
 	);
 	const openUncommitted = (path: string) => setTabs((s) => openDiff(s, { path, display: path, uncommitted: true }));
 	const viewFile = useCallback(
@@ -298,7 +300,7 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 						/>
 					</div>
 					{tabs.tabs.map((tab) => ("commit" in tab ? <CommitPanel key={`${session.id} ${tab.key}`} sessionId={session.id} tab={tab} active={tab === activeTab} /> : null))}
-					{tabs.tabs.map((tab) => ("file" in tab ? <FilePanel key={`${session.id} ${tab.key}`} sessionId={session.id} file={tab.file} active={tab === activeTab} refreshKey={gitKey} /> : null))}
+					{tabs.tabs.map((tab) => ("file" in tab ? <FilePanel key={`${session.id} ${tab.key}`} sessionId={session.id} file={tab.file} active={tab === activeTab} refreshKey={gitKey} onSaved={() => setSaves((n) => n + 1)} onOpenFile={viewFile} /> : null))}
 					{activeTab && !("commit" in activeTab) && !("file" in activeTab) ? (
 						<div role="tabpanel" aria-label={`${activeTab.display}, ${scopeLabel(activeTab)}`} className="absolute inset-0 z-10 flex flex-col bg-background">
 							<FileDiffView key={activeTab.key} sessionId={session.id} tab={activeTab} refreshKey={activeTab.uncommitted ? gitKey : editsKey} onViewFile={() => viewFile({ path: activeTab.path })} />

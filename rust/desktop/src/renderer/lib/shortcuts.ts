@@ -29,6 +29,10 @@ export const isPaletteShortcut = (e: KeyLike, mac = isMac) => modLetter(e, "k", 
 export const newChatShortcutLabel = (mac = isMac) => (mac ? "⌘N" : "Ctrl+N");
 export const isNewChatShortcut = (e: KeyLike, mac = isMac) => modLetter(e, "n", mac);
 
+/** Ctrl+S (Cmd+S on macOS) saves the file being edited. */
+export const saveShortcutLabel = (mac = isMac) => (mac ? "⌘S" : "Ctrl+S");
+export const isSaveShortcut = (e: KeyLike, mac = isMac) => modLetter(e, "s", mac);
+
 /** Ctrl+, (Cmd+, on macOS) opens Settings. */
 export function settingsShortcutLabel(mac = isMac): string {
 	return mac ? "⌘," : "Ctrl+,";

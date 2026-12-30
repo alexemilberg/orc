@@ -4662,6 +4662,19 @@ async fn a_chat_reports_its_uncommitted_files_and_commits() {
     let (status, _) = get("/sessions/nope/workspace/git".into()).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    let file = format!("/sessions/{sid}/workspace/file?path=done.txt");
+    let save = async |body: Value| d.json(reqwest::Method::PUT, file.clone(), Some(body)).await;
+    let edit = json!({ "baseText": "a\nb\n", "text": "a\nc\n" });
+    let (status, body) = save(edit.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "path": "done.txt", "text": "a\nc\n" }));
+    let (status, body) = save(edit).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "FILE_CHANGED");
+    let (status, body) = save(json!({ "baseText": "a\nc\n" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(get(file.clone()).await.1["text"], "a\nc\n");
+
     // Its repository is on no code host, so nobody is asked.
     let pr = format!("/sessions/{sid}/pr");
     let (status, body) = get(format!("{pr}?refresh=true")).await;
