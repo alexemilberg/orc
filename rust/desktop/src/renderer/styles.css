@@ -746,6 +746,41 @@ body {
 	tab-size: 4;
 }
 
+/* A markdown file's preview: a page, so its headings step down in size. */
+.markdown-document :is(h1, h2, h3) {
+	margin-top: var(--space-6);
+	line-height: 1.3;
+}
+
+.markdown-document h1 {
+	font-size: var(--font-size-settings-title);
+}
+
+.markdown-document h2 {
+	font-size: var(--font-size-heading);
+}
+
+.markdown-document h3 {
+	font-size: var(--font-size-heading-sm);
+}
+
+.markdown-document hr {
+	margin: var(--space-5) 0;
+}
+
+.markdown-document img {
+	display: inline-block;
+	max-width: 100%;
+}
+
+.markdown-document .task-list-item {
+	list-style: none;
+}
+
+.markdown-document .task-list-item > input {
+	margin: 0 var(--space-2) 0 calc(-1 * var(--space-5));
+}
+
 /*
  * Files and diffs, as Settings → Appearance has them (lib/code-view.ts, which
  * sets the --code-* values and, for a syntax theme, its colours).

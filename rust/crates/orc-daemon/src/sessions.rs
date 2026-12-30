@@ -7,7 +7,8 @@
 //!   [`crate::file_diff`])
 //! - `GET /api/v1/sessions/{id}/workspace/git`, `.../git/file?path=`,
 //!   `.../git/commit?sha=`, `.../git/commit/file?sha=&path=`,
-//!   `.../workspace/files` and `.../workspace/file?path=` (see [`crate::workspace_git`])
+//!   `.../workspace/files` and `.../workspace/file?path=`, which `PUT` saves
+//!   (see [`crate::workspace_git`])
 //! - `POST /api/v1/sessions/{id}/conversation/messages` (text and images)
 //! - `GET /api/v1/sessions/{id}/conversation/messages/{messageId}/images/{index}`
 //! - `POST /api/v1/sessions/{id}/conversation/interrupt`
@@ -54,7 +55,7 @@ use crate::envelope::ApiError;
 use crate::projects::{self, MAX_DISPLAY_NAME_LEN, Projects};
 use crate::sent;
 use crate::settings::{self, SettingsInput};
-use crate::workspace_git::{self, ReadError};
+use crate::workspace_git::{self, ReadError, SaveError};
 use crate::worktree::{Removal, Worktrees};
 
 /// What a chat's `workspace` object reports.
@@ -279,6 +280,33 @@ pub struct ResolveInput {
     /// words, or a list of them for a multi-select question.
     #[serde(default)]
     pub answers: Option<Value>,
+}
+
+/// An edited file: its new text, and the text the edit started from.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFileInput {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub base_text: Option<String>,
+}
+
+fn file_unread(err: ReadError) -> ApiError {
+    match err {
+        ReadError::NotFound => {
+            ApiError::not_found("FILE_NOT_FOUND", "This chat's folder has no such file.")
+        }
+        ReadError::Outside => ApiError::bad_request(
+            "PATH_OUTSIDE_WORKSPACE",
+            "This file is outside the chat's folder.",
+        ),
+        ReadError::Unreadable => ApiError::internal(
+            "FILE_UNREADABLE",
+            "This file could not be read. It may be locked, or orc may not have permission.",
+        ),
+        ReadError::NotAFile => ApiError::bad_request("NOT_A_FILE", "This is a folder, not a file."),
+    }
 }
 
 fn not_found() -> ApiError {
@@ -1524,21 +1552,52 @@ impl Sessions {
         tokio::task::spawn_blocking(move || workspace_git::read_file(&dir, &path))
             .await
             .map_err(|e| internal(e.into()))?
+            .map_err(file_unread)
+    }
+
+    /// `PUT .../workspace/file` (see [`crate::workspace_git`]).
+    pub async fn save_workspace_file(
+        &self,
+        id: &str,
+        path: &str,
+        input: SaveFileInput,
+    ) -> Result<workspace_git::FileText, ApiError> {
+        if path.is_empty() {
+            return Err(ApiError::bad_request(
+                "WORKSPACE_PATH_REQUIRED",
+                "path is required",
+            ));
+        }
+        // Neither may default: an empty text would empty the file.
+        let (Some(text), Some(base)) = (input.text, input.base_text) else {
+            return Err(ApiError::bad_request(
+                "FILE_TEXT_REQUIRED",
+                "text and baseText are required",
+            ));
+        };
+        let (_, dir) = self.git_workspace(id).await?;
+        let path = path.to_string();
+        tokio::task::spawn_blocking(move || workspace_git::save_file(&dir, &path, &base, &text))
+            .await
+            .map_err(|e| internal(e.into()))?
             .map_err(|err| match err {
-                ReadError::NotFound => {
-                    ApiError::not_found("FILE_NOT_FOUND", "This chat's folder has no such file.")
-                }
-                ReadError::Outside => ApiError::bad_request(
-                    "PATH_OUTSIDE_WORKSPACE",
-                    "This file is outside the chat's folder.",
+                SaveError::Find(err) => file_unread(err),
+                SaveError::Changed => ApiError::conflict(
+                    "FILE_CHANGED",
+                    "This file changed since you opened it.",
                 ),
-                ReadError::Unreadable => ApiError::internal(
-                    "FILE_UNREADABLE",
-                    "This file could not be read. It may be locked, or orc may not have permission.",
+                SaveError::NotText => ApiError::bad_request(
+                    "FILE_NOT_UTF8",
+                    "This file is not UTF-8 text, so it cannot be edited here.",
                 ),
-                ReadError::NotAFile => {
-                    ApiError::bad_request("NOT_A_FILE", "This is a folder, not a file.")
-                }
+                SaveError::TooLarge => ApiError::bad_request(
+                    "FILE_TOO_LARGE",
+                    "The text is over 1 MiB, too large to save here.",
+                ),
+                SaveError::Unwritable => ApiError::internal(
+                    "FILE_UNWRITABLE",
+                    "This file could not be saved. It may be locked, or orc may not have permission.",
+                ),
             })
     }
 
@@ -2826,6 +2885,17 @@ pub async fn workspace_file_handler(
     Query(q): Query<WorkspaceFileQuery>,
 ) -> Result<Json<workspace_git::FileText>, ApiError> {
     Ok(Json(s.workspace_file(&id, &q.path).await?))
+}
+
+pub async fn save_workspace_file_handler(
+    State(s): State<Arc<Sessions>>,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<WorkspaceFileQuery>,
+    body: Bytes,
+) -> Result<Json<workspace_git::FileText>, ApiError> {
+    Ok(Json(
+        s.save_workspace_file(&id, &q.path, parse(&body)?).await?,
+    ))
 }
 
 #[derive(Debug, Default, Deserialize)]
