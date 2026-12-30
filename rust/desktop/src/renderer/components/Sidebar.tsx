@@ -26,6 +26,7 @@ import { daemonsLabel, overallState, StatusGlyph, statusLabel } from "./DaemonPa
 import { SessionGlyph, sessionTitle, statusText } from "./SessionStatus";
 import { sessionRowTint } from "../lib/session-tint";
 import { HostIcon } from "./HostIcon";
+import { PullIcon } from "./PullIcon";
 import { SidebarToggle } from "./SidebarToggle";
 import { ChatContextMenu } from "./ChatContextMenu";
 import { ChatRowActions, RecentChats } from "./SidebarRecent";
@@ -217,6 +218,8 @@ export function Sidebar({
 											>
 												{/* On a coloured row the glyph takes the text colour; its own would vanish into the fill. */}
 												<SessionGlyph session={s} className={tint ? "text-current" : undefined} />
+												{/* Before the title, so it stays put when the row makes room for its actions. */}
+												<PullIcon prs={s.prs} className={tint ? "text-current" : undefined} />
 												<span className="truncate">{title}</span>
 											</button>
 											{!s.isTerminated ? <ChatRowActions session={s} title={title} tint={tint} /> : null}

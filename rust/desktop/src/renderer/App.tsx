@@ -7,6 +7,8 @@ import { api, describeError } from "./lib/api";
 import { usePageVisible, useUnseenChats } from "./lib/unseen-chats";
 import { usePruneIdeas } from "./lib/board";
 import { onChatClosed } from "./lib/closed-chats";
+import { sidebarChats } from "./lib/ended-chats";
+import { usePullRefresh } from "./lib/pull-refresh";
 import { BoardPage } from "./components/BoardPage";
 import { ChatPage } from "./components/ChatPage";
 import { CommandPalette } from "./components/CommandPalette";
@@ -85,6 +87,8 @@ export function App() {
 	// A plain chat on screen counts as seen too; nothing does while the window is hidden (in the tray) or minimised.
 	const pageVisible = usePageVisible();
 	const unseenChats = useUnseenChats(allSessions, pageVisible && (view.kind === "session" || view.kind === "plain") ? view.id : null);
+	const sidebarCode = useMemo(() => sidebarChats(codeSessions, view.kind === "session" ? view.id : null), [codeSessions, view]);
+	usePullRefresh(sidebarCode, pageVisible && mode === "code" && (sidebar.open || peek.shown));
 	// Here too: the board's stored ideas are tidied whether or not it is open.
 	usePruneIdeas(allSessions);
 	const session = view.kind === "session" ? sessions.find((s) => s.id === view.id) : undefined;

@@ -213,6 +213,12 @@ export function createPreviewChats(emit: Emit) {
 
 	/** Each chat's pull requests, once asked for: only the seeded chat starts with some. */
 	const pulls = new Map<string, PullRequest[]>();
+	const pullsOf = (chat: Chat) => pulls.get(chat.view.id) ?? (chat.conv.turns[0]?.diff ? previewPulls() : []);
+	/** The chat's view, with its pull requests in short as the daemon's lists have them. */
+	const listed = (chat: Chat): SessionView => ({
+		...chat.view,
+		prs: pullsOf(chat).map((pr) => ({ url: pr.url, number: pr.number, state: pr.state, ci: pr.ci.state, review: pr.review.decision, mergeability: pr.mergeability.state, updatedAt: pr.updatedAt })),
+	});
 
 	const stopTimers = (chat: Chat) => {
 		chat.timers.forEach(clearTimeout);
@@ -248,7 +254,7 @@ export function createPreviewChats(emit: Emit) {
 			if (parts[0] !== "sessions") return null;
 			if (parts.length === 1 && req.method === "GET") {
 				const project = new URLSearchParams(query).get("project");
-				const list = [...chats.values()].filter((c) => !c.view.workspace?.kind.startsWith("bot")).filter((c) => !project || c.view.projectId === project).map((c) => c.view).reverse();
+				const list = [...chats.values()].filter((c) => !c.view.workspace?.kind.startsWith("bot")).filter((c) => !project || c.view.projectId === project).map(listed).reverse();
 				return ok(200, { sessions: list });
 			}
 			if (parts.length === 1 && req.method === "POST") {
@@ -271,7 +277,7 @@ export function createPreviewChats(emit: Emit) {
 			}
 			const chat = chats.get(parts[1]);
 			if (!chat) return notFound();
-			if (parts.length === 2 && req.method === "GET") return ok(200, { session: chat.view });
+			if (parts.length === 2 && req.method === "GET") return ok(200, { session: listed(chat) });
 			if (parts.length === 2 && req.method === "DELETE") {
 				stopTimers(chat);
 				for (const t of chat.conv.turns) if (t.state === "running") t.state = "cancelled";
@@ -314,7 +320,7 @@ export function createPreviewChats(emit: Emit) {
 				return ok(200, { session: chat.view });
 			}
 			if (parts[2] === "pr" && parts.length === 3) {
-				let prs = pulls.get(chat.view.id) ?? (chat.conv.turns[0]?.diff ? previewPulls() : []);
+				let prs = pullsOf(chat);
 				if (req.method === "POST") {
 					const number = Number(/(\d+)\/?$/.exec(String((req.body as { pr?: string })?.pr ?? ""))?.[1]);
 					if (!number) return ok(400, { error: "bad_request", code: "INVALID_PR_REFERENCE", message: "Enter a pull request's link, or its number like #12." });
@@ -325,6 +331,7 @@ export function createPreviewChats(emit: Emit) {
 					prs = prs.filter((pr) => pr.url !== url);
 				}
 				pulls.set(chat.view.id, prs);
+				if (req.method !== "GET") emit("session_updated", chat.view.projectId, chat.view.id);
 				return ok(200, { sessionId: chat.view.id, prs: structuredClone(prs), linkedPrs: [] });
 			}
 			if (parts[2] === "workspace" && parts[3] === "files" && req.method === "GET") {
