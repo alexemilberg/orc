@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.1](https://github.com/alexemilberg/orc/compare/orc-v0.49.0...orc-v0.49.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **rust:** start over reliably when Claude Code lost the conversation ([fc84a96](https://github.com/alexemilberg/orc/commit/fc84a96d490058cc4078b2f773fed65a167479f3))
+
 ## [0.49.0](https://github.com/alexemilberg/orc/compare/orc-v0.48.0...orc-v0.49.0) (2026-12-30)
 
 
