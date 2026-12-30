@@ -410,7 +410,7 @@ impl Session {
             Ok(init) => init,
             Err(err) => {
                 claude.kill().await;
-                let stderr = claude.stderr_tail();
+                let stderr = claude.last_words().await;
                 if matches!(start, Start::Resume(_))
                     && (err.contains("No conversation found")
                         || stderr.contains("No conversation found"))
