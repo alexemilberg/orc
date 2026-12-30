@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.0](https://github.com/alexemilberg/orc/compare/orc-v0.48.0...orc-v0.49.0) (2026-12-30)
+
+
+### Features
+
+* **desktop:** run the chat input edge to edge in a narrow chat ([586b1df](https://github.com/alexemilberg/orc/commit/586b1df48a684eb550f3f609817ba052ad1902a2))
+
 ## [0.48.0](https://github.com/alexemilberg/orc/compare/orc-v0.47.0...orc-v0.48.0) (2026-12-30)
 
 
