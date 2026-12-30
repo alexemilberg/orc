@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.0](https://github.com/alexemilberg/orc/compare/orc-v0.46.0...orc-v0.47.0) (2026-12-30)
+
+
+### Features
+
+* **rust:** show each chat's pull request in the sidebar ([604d8e5](https://github.com/alexemilberg/orc/commit/604d8e5ede74c41f5715feb77f209d733bb1fdfa))
+
 ## [0.46.0](https://github.com/alexemilberg/orc/compare/orc-v0.45.0...orc-v0.46.0) (2026-12-30)
 
 
