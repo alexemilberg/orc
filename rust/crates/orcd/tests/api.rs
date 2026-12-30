@@ -712,10 +712,14 @@ async fn session(d: &Daemon, sid: &str) -> Value {
     body["session"].clone()
 }
 
+/// How long to wait for something that should happen soon. Generous, because
+/// GitHub's Windows machines can stall for several seconds.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 /// An ended chat, once the daemon has dealt with its worktree, which it does
-/// after answering (10 s at most).
+/// after answering (for [`PATIENCE`] at most).
 async fn retired(d: &Daemon, sid: &str) -> Value {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     loop {
         let s = session(d, sid).await;
         if s["workspace"]["state"] != "ready" {
@@ -729,9 +733,9 @@ async fn retired(d: &Daemon, sid: &str) -> Value {
     }
 }
 
-/// Polls the conversation until `done` holds (10 s at most).
+/// Polls the conversation until `done` holds (for [`PATIENCE`] at most).
 async fn wait_for(d: &Daemon, sid: &str, what: &str, done: impl Fn(&Value) -> bool) -> Value {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     loop {
         let conv = conversation(d, sid).await;
         if done(&conv) {
@@ -1981,7 +1985,7 @@ async fn a_killed_daemon_takes_its_agents_with_it() {
     .unwrap();
     let sid = session["session"]["id"].as_str().unwrap().to_string();
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     let conv = loop {
         let conv: Value = client
             .get(format!("{base}/sessions/{sid}/conversation"))
@@ -2063,7 +2067,7 @@ async fn agents_do_not_inherit_the_daemon_token() {
     .unwrap();
     let sid = session["session"]["id"].as_str().unwrap().to_string();
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     let conv = loop {
         let conv: Value = client
             .get(format!("{base}/sessions/{sid}/conversation"))
@@ -3438,7 +3442,7 @@ async fn the_native_driver_offers_settings_titles_and_plan_mode() {
     );
 
     // Claude Code's title names the chat.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     while session(&d, &sid).await["displayName"] != "Fake: hello there" {
         assert!(tokio::time::Instant::now() < deadline, "no title");
         tokio::time::sleep(Duration::from_millis(40)).await;
@@ -4068,9 +4072,9 @@ async fn schedule_runs(d: &Daemon, id: &str) -> Vec<Value> {
     body["runs"].as_array().unwrap().clone()
 }
 
-/// Polls a schedule's runs until `done` holds (10 s at most).
+/// Polls a schedule's runs until `done` holds (for [`PATIENCE`] at most).
 async fn wait_for_runs(d: &Daemon, id: &str, done: impl Fn(&[Value]) -> bool) -> Vec<Value> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     loop {
         let runs = schedule_runs(d, id).await;
         if done(&runs) {
