@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.48.0](https://github.com/alexemilberg/orc/compare/orc-v0.47.0...orc-v0.48.0) (2026-12-30)
+
+
+### Features
+
+* **desktop:** full-width, square rows in both sidebars ([4da2874](https://github.com/alexemilberg/orc/commit/4da2874d266c364799088de057d1a74656ab0899))
+
 ## [0.47.0](https://github.com/alexemilberg/orc/compare/orc-v0.46.0...orc-v0.47.0) (2026-12-30)
 
 
