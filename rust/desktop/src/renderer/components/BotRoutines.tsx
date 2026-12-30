@@ -37,7 +37,7 @@ export function BotRoutines({ bot, routines, lastRuns }: { bot: Bot; routines: S
 			{routines.length === 0 ? (
 				<Empty>Things {bot.name} does on a schedule, like a morning briefing.</Empty>
 			) : (
-				<ul className="m-0 flex list-none flex-col p-0">
+				<ul className="-mx-3 my-0 flex list-none flex-col p-0">
 					{routines.map((s) => (
 						<RoutineRow
 							key={s.id}
@@ -83,8 +83,8 @@ function RoutineRow({
 	const over = isOver(s, now);
 	const missed = lastRun?.status === "failed" || lastRun?.status === "skipped" ? `Last run ${lastRun.status}: ${lastRun.note ?? ""}` : null;
 	return (
-		<li className="flex items-center gap-1 rounded-md pr-1 hover:bg-interactive-hover">
-			<Pressable onClick={onEdit} title={s.cron && s.enabled ? `Next: ${nextRunLabel(s, lastRun, now)}` : undefined} className="flex min-w-0 flex-1 flex-col rounded-md px-1.5 py-1.5">
+		<li className="flex items-center gap-1 pr-4 hover:bg-interactive-hover">
+			<Pressable onClick={onEdit} title={s.cron && s.enabled ? `Next: ${nextRunLabel(s, lastRun, now)}` : undefined} className="flex min-w-0 flex-1 flex-col py-1.5 pr-1.5 pl-[18px] focus-visible:ring-inset">
 				<span className={cn("truncate text-label", !s.enabled && "text-muted-foreground")}>{s.name}</span>
 				<span className="truncate text-caption text-muted-foreground">
 					{trigger.cron ? <code className="font-mono">{trigger.cron}</code> : trigger.text}

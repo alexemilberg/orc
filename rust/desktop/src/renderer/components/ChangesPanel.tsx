@@ -89,13 +89,13 @@ function GitChanges({ session, active, refreshKey, sections, onToggleSection, on
 				{data.files.length === 0 ? (
 					<Empty>Everything is committed.</Empty>
 				) : (
-					<ul className="m-0 flex list-none flex-col p-0">
+					<ul className="-mx-3 my-0 flex list-none flex-col p-0">
 						{data.files.map((file) => (
 							<li key={file.path} title={`${file.oldPath ? `${file.oldPath} → ` : ""}${file.path}: show the diff`}>
 								<button
 									type="button"
 									onClick={() => onOpenFile(file.path)}
-									className="flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-label outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring"
+									className="flex h-7 w-full items-center gap-2 px-[18px] text-left text-label outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 								>
 									<StatusMark status={file.status} />
 									<FilePath path={file.path} />
@@ -114,7 +114,7 @@ function GitChanges({ session, active, refreshKey, sections, onToggleSection, on
 				) : data.commits.length === 0 ? (
 					<Empty>No commits yet. A pull request would be empty.</Empty>
 				) : (
-					<ul className="m-0 flex list-none flex-col p-0">
+					<ul className="-mx-3 my-0 flex list-none flex-col p-0">
 						{data.commits.map((commit) => (
 							<CommitRow key={commit.sha} commit={commit} onOpen={() => onOpenCommit(commit)} />
 						))}
@@ -132,7 +132,7 @@ function CommitRow({ commit, onOpen }: { commit: GitCommit; onOpen: () => void }
 			<button
 				type="button"
 				onClick={onOpen}
-				className="flex w-full flex-col gap-0.5 rounded-md px-1.5 py-1 text-left text-label outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring"
+				className="flex w-full flex-col gap-0.5 px-[18px] py-1 text-left text-label outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 			>
 				<span className="w-full truncate">{commit.subject}</span>
 				<span className="flex w-full items-center gap-2 font-mono text-caption tabular-nums text-passive">

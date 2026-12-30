@@ -1,19 +1,19 @@
 import { useId, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
-/** A collapsible section of the chat's right rail. `action` is a small button right after the title. */
+/** A collapsible section of the chat's right rail. Its header is the whole row; row lists inside it reach the rail's edges with `-mx-3`. `action` is a small button right after the title. */
 export function Section({ title, meta, action, open, onToggle, children }: { title: string; meta?: string; action?: ReactNode; open: boolean; onToggle: () => void; children: ReactNode }) {
 	const id = useId();
 	const Chevron = open ? ChevronDown : ChevronRight;
 	return (
-		<section className="flex flex-col">
-			<div className="relative px-1.5 py-0.5">
+		<section className="flex flex-col border-b border-border">
+			<div className="relative">
 				<button
 					type="button"
 					aria-expanded={open}
 					aria-controls={id}
 					onClick={onToggle}
-					className="flex w-full items-center gap-2 rounded-md p-1.5 text-left text-label text-muted-foreground outline-none select-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring"
+					className="flex h-8 w-full items-center gap-2 px-3 text-left text-label text-muted-foreground outline-none select-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
 				>
 					<span className="min-w-0 flex-1">{title}</span>
 					{meta ? <span className="shrink-0 font-mono text-caption tabular-nums text-passive">{meta}</span> : null}

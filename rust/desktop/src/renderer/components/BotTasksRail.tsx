@@ -100,7 +100,7 @@ export function BotTasksRail({
 function Overview({ bot, tasks, routines, lastRuns, onTask }: { bot: Bot; tasks: BotTask[]; routines: Schedule[]; lastRuns: SchedulesState["lastRuns"]; onTask: (id: string) => void }) {
 	const [open, setOpen] = useState({ routines: true, tasks: true });
 	return (
-		<div className="py-2">
+		<div className="pb-2">
 			<Section
 				title="Routines"
 				meta={routines.length ? String(routines.length) : undefined}
@@ -128,10 +128,10 @@ function TaskList({ bot, tasks, onTask }: { bot: Bot; tasks: BotTask[]; onTask: 
 			{tasks.length === 0 ? (
 				<Empty>Longer work {bot.name} does in the background.</Empty>
 			) : (
-				<ul className="m-0 flex list-none flex-col p-0">
+				<ul className="-mx-3 my-0 flex list-none flex-col p-0">
 					{[...tasks].reverse().map((task) => (
-						<li key={task.id} className="flex items-center gap-1 rounded-md pr-1 hover:bg-interactive-hover">
-							<Pressable onClick={() => onTask(task.id)} className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5">
+						<li key={task.id} className="flex items-center gap-1 pr-4 hover:bg-interactive-hover">
+							<Pressable onClick={() => onTask(task.id)} className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1.5 pl-[18px] focus-visible:ring-inset">
 								<TaskIcon task={task} />
 								<span className="flex min-w-0 flex-1 flex-col">
 									<span className="truncate text-label">{task.title}</span>

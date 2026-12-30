@@ -108,7 +108,7 @@ export function FilesPanel({
 	return (
 		<div className="px-1.5">
 			{rows.length === 0 ? <Empty>There are no files yet.</Empty> : null}
-			<div ref={list} role="tree" aria-label="Files" onKeyDown={onKeyDown}>
+			<div ref={list} role="tree" aria-label="Files" className="-mx-1.5" onKeyDown={onKeyDown}>
 				{rows.map(({ node, level, open: isOpen }) => {
 					const folder = node.children !== undefined;
 					const isCurrent = node.path === current;
@@ -124,9 +124,9 @@ export function FilesPanel({
 							title={node.path}
 							onFocus={() => setFocused(node.path)}
 							onClick={() => (folder ? toggle(node.path) : onOpenFile(node.path))}
-							style={{ paddingLeft: 6 + (level - 1) * 12 }}
+							style={{ paddingLeft: 12 + (level - 1) * 12 }}
 							className={cn(
-								"flex h-7 w-full items-center gap-1.5 rounded-md pr-1.5 text-left text-label outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+								"flex h-7 w-full items-center gap-1.5 pr-3 text-left text-label outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
 								isCurrent && "bg-interactive-active hover:bg-interactive-active",
 							)}
 						>
