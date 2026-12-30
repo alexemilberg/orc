@@ -11,7 +11,7 @@ import { APP_ID, INSTALLER_GUID } from "./src/shared/app-id";
 // a packaged app carries in its resources folder: the release `orcd`, which
 // also drives Claude Code (`orcd claude-acp`; see resolveDaemonBinary in
 // src/main/daemon-protocol.ts). No Node runtime is bundled. Releases are made by
-// .github/workflows/rust-release.yml, for Windows x64 and Linux x64.
+// .github/workflows/publish.yml, for Windows x64 and Linux x64.
 const rustDir = path.resolve(__dirname, "..");
 const daemon = path.join(rustDir, "target", "release", process.platform === "win32" ? "orcd.exe" : "orcd");
 

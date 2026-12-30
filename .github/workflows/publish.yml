@@ -1,19 +1,16 @@
-name: Rust port release
+name: Publish
 
-# Builds orc, the Rust port's desktop app (rust/desktop
-# with the orcd daemon and the Claude Code ACP adapter inside), and publishes
-# it as a GitHub Release. The port has its own version, kept in rust/Cargo.toml
-# and rust/desktop/package.json (rust/tools/release/version.mjs checks and sets
-# it), and its own tags: orc-v<version>, apart from the fork's v<version>
-# desktop releases.
+# Tests every push to main and, when its version has no release yet, builds orc,
+# the desktop app (rust/desktop with the orcd daemon inside), and publishes it as
+# a GitHub Release tagged orc-v<version>. The version is kept in rust/Cargo.toml
+# and rust/desktop/package.json (rust/tools/release/version.mjs checks it).
 #
-# - A push to main that passes the "Rust port" workflow releases the version in
-#   the code if it has no release yet; any other push is a no-op. So: bump the
-#   version in a PR, merge it, and the release follows.
+# - The builds run beside the tests (test.yml) to save time; nothing is published
+#   unless both pass. version.yml bumps the version, so most pushes only test.
 # - Run it by hand from the Actions tab to release a ref whose version has no
 #   release yet.
 # - Pull requests that change the release machinery build without releasing
-#   (except release-please's own, which only bump the version).
+#   (except the release pull requests, which only bump the version).
 #
 # Windows x64: an NSIS installer (per user, no admin prompt). Linux x64: an
 # AppImage (one self-contained executable). Each comes with its updater feed
@@ -24,10 +21,12 @@ name: Rust port release
 # arm64, plus `latest` for a release that is not a prerelease.
 
 on:
-  workflow_run:
-    workflows: [Rust port]
-    types: [completed]
+  push:
     branches: [main]
+    paths:
+      - "rust/**"
+      - ".github/workflows/test.yml"
+      - ".github/workflows/publish.yml"
   workflow_dispatch:
     inputs:
       ref:
@@ -36,7 +35,7 @@ on:
         default: main
   pull_request:
     paths:
-      - ".github/workflows/rust-release.yml"
+      - ".github/workflows/publish.yml"
       - "rust/tools/release/**"
       - "rust/desktop/forge.config.ts"
       - "rust/desktop/makers/**"
@@ -49,29 +48,35 @@ on:
 permissions:
   contents: read
 
-# One release at a time; a pull request's newer run replaces its older one.
+# A newer push to main, or to a pull request, replaces an older run, but nothing
+# replaces the run of a release commit: it is publishing.
 concurrency:
-  group: rust-release-${{ github.event.pull_request.number || 'release' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: >-
+    publish-${{ github.event.pull_request.number ||
+    (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(rust): release orc ') && 'main') ||
+    github.run_id }}
+  cancel-in-progress: true
 
 jobs:
+  test:
+    name: Test
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/test.yml
+    with:
+      ref: ${{ inputs.ref || github.sha }}
+
   prepare:
-    # Automatic releases only follow a green "Rust port" run for a push to this
-    # repository's main (the branch filter alone also matches another
-    # repository's main in a pull request). A release pull request is merged
-    # straight away, so building it too would only repeat the release.
+    name: Check if a release is needed
+    # A release pull request is merged straight away, so building it too would
+    # only repeat the release.
     if: >-
-      github.event_name == 'workflow_dispatch' || (
-        github.event_name == 'pull_request' && !(
-          startsWith(github.head_ref, 'release-please--') &&
-          github.event.pull_request.head.repo.full_name == github.repository)) || (
-        github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.head_repository.full_name == github.repository)
+      !(startsWith(github.head_ref, 'release-please--') &&
+        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       sha: ${{ steps.sha.outputs.sha }}
       version: ${{ steps.version.outputs.version }}
@@ -81,7 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || inputs.ref || github.sha }}
+          ref: ${{ inputs.ref || github.sha }}
 
       - id: sha
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -115,10 +120,24 @@ jobs:
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # The version bump's own run may still be publishing this version. If
+          # that run failed instead, this push releases it.
+          if [ "$EVENT" = "push" ]; then
+            publishing="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow publish.yml --branch main \
+              --event push --limit 30 --json databaseId,status,displayTitle |
+              jq --arg title "chore(rust): release orc ${TAG#orc-v} " --argjson run "$GITHUB_RUN_ID" \
+                '[.[] | select(.databaseId < $run and .status != "completed" and (.displayTitle + " " | startswith($title)))] | length')"
+            if [ "$publishing" != "0" ]; then
+              echo "$TAG is being published by an earlier run."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           echo "Releasing $TAG."
           echo "release=true" >> "$GITHUB_OUTPUT"
 
   windows:
+    name: Build Windows installer
     needs: prepare
     # A push that changes no version needs no build.
     if: needs.prepare.outputs.release == 'true' || github.event_name == 'pull_request'
@@ -132,12 +151,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
-      - name: Install Rust
-        run: |
-          rustup update stable --no-self-update
-          rustup default stable
-
-      # Built dependencies only; saved on main only (see rust.yml).
+      # Built dependencies only; saved on main only (see test.yml).
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -231,6 +245,7 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 30 }}
 
   linux:
+    name: Build Linux app
     needs: prepare
     # A push that changes no version needs no build.
     if: needs.prepare.outputs.release == 'true' || github.event_name == 'pull_request'
@@ -246,12 +261,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
-      - name: Install Rust
-        run: |
-          rustup update stable --no-self-update
-          rustup default stable
-
-      # Built dependencies only; saved on main only (see rust.yml).
+      # Built dependencies only; saved on main only (see test.yml).
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -324,10 +334,15 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 30 }}
 
+  # Building it also pushes it, so unlike the apps it waits for the tests. Pull
+  # requests build both platforms without pushing.
   image:
-    needs: prepare
-    # Pull requests build both platforms without pushing.
-    if: needs.prepare.outputs.release == 'true' || github.event_name == 'pull_request'
+    name: Publish server image
+    needs: [prepare, test]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (github.event_name == 'pull_request' ||
+        (needs.prepare.outputs.release == 'true' && needs.test.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -378,7 +393,8 @@ jobs:
             org.opencontainers.image.licenses=Apache-2.0
 
   release:
-    needs: [prepare, windows, linux]
+    name: Publish GitHub release
+    needs: [prepare, test, windows, linux]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -420,7 +436,7 @@ jobs:
           args=(--repo "$GITHUB_REPOSITORY" --target "$SHA" --title "orc $VERSION" --notes-file notes.md)
           [ "$PRERELEASE" = "true" ] && args+=(--prerelease) || args+=(--latest=false)
           # The changes: this version's rust/CHANGELOG.md section, which the
-          # release pull request wrote (release-please.yml), or else GitHub's
+          # release pull request wrote (version.yml), or else GitHub's
           # notes since the previous orc release, when there is one.
           changes="$(awk -v v="$VERSION" '
             /^## / { if (found) exit; if (index($0, "## [" v "]") == 1 || index($0, "## " v " ") == 1) { found = 1; next } }
@@ -433,7 +449,7 @@ jobs:
           fi
           gh release create "$TAG" "${args[@]}" dist/*
 
-      # release-please.yml opens no further release pull request while a merged
+      # version.yml opens no further release pull request while a merged
       # one is still labelled pending, so mark the one this release came from.
       - name: Mark the release pull request released
         env:

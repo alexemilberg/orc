@@ -1,37 +1,38 @@
-name: Rust port
+name: Test
 
-# CI for the Rust port in rust/ (see rust/README.md): the orcd daemon crates
-# and the orc desktop app. On main it runs when either, or this file, changes.
-# On a pull request it always starts, so that the "ci" check always reports and
-# can be a required check, but the real jobs are skipped when neither changed,
-# and on a release pull request, which only bumps the version: the release waits
-# for this workflow on main instead.
+# Checks orc (see rust/README.md): the orcd daemon crates, the desktop app and
+# the server image. It runs on every pull request, and publish.yml runs it for
+# each push to main. On a pull request it always starts, so that the "ci" check
+# always reports and can be a required check, but the real jobs are skipped when
+# nothing they check changed, and on a release pull request, which only bumps
+# the version: publishing waits for these checks on main instead.
 #
 # Caches are saved on main only. A pull request can read main's, but nothing else
 # can read one it saves, and those copies push main's out of the 10 GB GitHub
 # keeps per repository.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "rust/**"
-      - ".github/workflows/rust.yml"
   pull_request:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit, branch or tag to check"
+        type: string
+        required: true
 
 permissions:
   contents: read
 
-# A newer push replaces an older run, on main too: the newer commit contains the
-# older one, and rust-release.yml releases whichever passes.
+# A pull request's newer run replaces its older one. On main, publish.yml decides.
 concurrency:
-  group: rust-${{ github.event.pull_request.number || github.ref }}
+  group: test-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   # Whether the jobs below have anything to check. A push to main has already
-  # been through the path filter above.
+  # been through publish.yml's path filter.
   changes:
+    name: Find what changed
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -41,6 +42,7 @@ jobs:
       # diff against the first parent is what it changes.
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.ref }}
           fetch-depth: 2
 
       - id: diff
@@ -51,7 +53,7 @@ jobs:
           set -euo pipefail
           rust=true
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            files="$(git diff --name-only --no-renames HEAD^1 HEAD -- rust .github/workflows/rust.yml)"
+            files="$(git diff --name-only --no-renames HEAD^1 HEAD -- rust .github/workflows/test.yml)"
             if [ -z "$files" ] || [ "$RELEASE_PR" = "true" ]; then rust=false; fi
           fi
           echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
@@ -59,11 +61,13 @@ jobs:
   daemon:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    name: daemon (${{ matrix.os }})
+    name: Daemon (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - { name: Linux, os: ubuntu-latest }
+          - { name: Windows, os: windows-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -75,13 +79,11 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
-      - name: Install Rust
-        run: |
-          rustup update stable --no-self-update
-          rustup default stable
-          rustup component add rustfmt clippy
-
+      # Rust is the runner's own: a recent stable, with rustfmt and clippy.
+      #
       # Keeps the built dependencies only, and its key ignores our own crates'
       # versions, so a release does not start a new cache.
       - uses: Swatinem/rust-cache@v2
@@ -100,6 +102,7 @@ jobs:
         run: cargo test --workspace --locked
 
   desktop:
+    name: Desktop app
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
@@ -112,6 +115,8 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@v7
         with:
@@ -121,7 +126,7 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
-      # The port's own version (see rust-release.yml) must agree everywhere.
+      # orc's version (see version.yml) must agree everywhere.
       - name: Version
         run: |
           node --test ../tools/release/version-lib.test.mjs
@@ -138,14 +143,17 @@ jobs:
 
   # The server image (rust/docker): builds it for amd64 and checks it starts
   # healthy, serves a device token and refuses a request without one.
-  # rust-release.yml publishes it for amd64 and arm64.
+  # publish.yml publishes it for amd64 and arm64.
   image:
+    name: Server image
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: docker/setup-buildx-action@v4
 

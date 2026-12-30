@@ -1,7 +1,7 @@
 {
 	"$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
 	"pull-request-title-pattern": "chore(rust): release${component} ${version}",
-	"pull-request-header": ":robot: Merging this pull request releases orc: `.github/workflows/rust-release.yml` builds and publishes it once the `Rust port` workflow passes on main.",
+	"pull-request-header": ":robot: Merging this pull request releases orc: `.github/workflows/publish.yml` tests, builds and publishes it.",
 	"packages": {
 		"rust": {
 			"release-type": "simple",

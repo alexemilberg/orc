@@ -523,7 +523,7 @@ fn permission_modes(harness: Harness, catalog: &[ConfigOption]) -> Vec<Value> {
     }
 }
 
-/// `PATCH .../conversation/settings`: the parts this port uses.
+/// `PATCH .../conversation/settings`: the parts orcd uses.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsInput {

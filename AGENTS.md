@@ -6,9 +6,6 @@
   `orc-daemon`, `orc-acp`, `orc-claude`, `orc-codex`, `orc-store`) and the orc desktop app (`rust/desktop`,
   Electron + React + shadcn primitives). `rust/README.md` is the reference for
   phases, API, chat, worktrees, releases, state and process lifecycle.
-- `legacy/agent-orchestrator`: the old Go + Electron app, a submodule pinned
-  for reference. Read it for inspiration; never edit it or move its pin as part
-  of feature work. Fetch it with `git submodule update --init legacy/agent-orchestrator`.
 - `DESIGN.md`: the UI design standard.
 
 ## Commands
@@ -32,9 +29,10 @@ node ../tools/release/version.mjs check
 npm start                   # run orc against a locally built orcd
 ```
 
-CI is `.github/workflows/rust.yml` (daemon on Ubuntu and Windows, desktop on
-Ubuntu; its `ci` check sums them up and reports on every pull request);
-`.github/workflows/rust-release.yml` builds and releases orc.
+CI is `.github/workflows/test.yml` (daemon on Linux and Windows, desktop app,
+server image; its `ci` check sums them up and reports on every pull request).
+On main, `.github/workflows/version.yml` bumps the version when there is something
+to release, and `.github/workflows/publish.yml` tests, builds and publishes it.
 
 ## Coding conventions and hard rules
 
@@ -42,7 +40,7 @@ Ubuntu; its `ci` check sums them up and reports on every pull request);
   `~/.orc` (`ORC_HOME`), never an OS-default app-data location. The desktop
   app pins Electron's `userData` under `~/.orc`; do not remove that override.
 - **API compatibility.** Endpoints use the old Go daemon's paths and JSON
-  shapes (`legacy/agent-orchestrator/backend/internal/httpd/apispec/openapi.yaml`),
+  shapes ([`openapi.yaml`](https://github.com/alexemilberg/agent-orchestrator-forgejo/blob/5d2708674cdd97df5e72d555bc5ff77d895b851c/backend/internal/httpd/apispec/openapi.yaml)),
   including the error envelope, but orc's own names: the event stream's
   header is `X-Orc-Event-After`. Endpoints that exist only here are listed in
   `rust/README.md`.

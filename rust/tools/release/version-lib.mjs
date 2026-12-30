@@ -1,4 +1,4 @@
-// Pure helpers for the Rust port's own version (no file or process access, so
+// Pure helpers for orc's version (no file or process access, so
 // they are unit-tested directly). The version lives in four places that must
 // agree: the cargo workspace's [workspace.package] version, the workspace
 // crates' entries in Cargo.lock, and rust/desktop's package.json and
