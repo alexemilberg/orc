@@ -79,8 +79,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 				<DialogOverlay />
 				<DialogPrimitive.Content
 					className={cn(
-						// Sized to its contents, up to 44rem wide and the window's height less a margin.
-						"@container/settings fixed top-1/2 left-1/2 z-overlay flex max-h-[calc(100vh-2rem)] min-h-[min(22rem,calc(100vh-2rem))] w-[min(44rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden",
+						// Nearly fills the window, the same size for every section; the margin (less in a small window) shows it is a modal.
+						"@container/settings fixed inset-[clamp(1rem,5vmin,2.5rem)] z-overlay flex flex-col overflow-hidden",
 						"rounded-lg border border-(--color-border-settings-dialog) bg-overlay text-settings-label shadow-(--shadow-popover)",
 						"data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none",
 					)}
@@ -139,7 +139,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 								))}
 							</nav>
 						</aside>
-						<div className="settings-dialog-body @container/pane flex min-h-0 flex-col gap-6 overflow-y-auto px-3 pt-3 pb-4 [grid-area:body] @xl/settings:px-4 @xl/settings:pt-0">
+						<div className="settings-dialog-body @container/pane flex min-h-0 flex-col gap-6 *:max-w-3xl overflow-y-auto px-3 pt-3 pb-4 [grid-area:body] @xl/settings:px-4 @xl/settings:pt-0">
 							{section === "general" ? <GeneralSection /> : section === "appearance" ? <AppearanceSection /> : section === "chats" ? <ChatsSection /> : section === "notifications" ? <NotificationsSection /> : section === "server" ? <ServerSection /> : <OpenInSection />}
 						</div>
 					</div>
