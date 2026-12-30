@@ -20,7 +20,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// Lines of Claude Code's stderr kept for error messages.
 const STDERR_TAIL: usize = 30;
@@ -485,6 +485,8 @@ struct Inner {
     pending: Mutex<Option<Pending>>,
     next_id: AtomicU64,
     stderr: Arc<Mutex<VecDeque<String>>>,
+    /// Closes once all of stderr has been read.
+    stderr_open: watch::Receiver<()>,
     child: Arc<tokio::sync::Mutex<Child>>,
 }
 
@@ -518,7 +520,10 @@ pub fn spawn(opts: &Options) -> std::io::Result<(Claude, mpsc::UnboundedReceiver
 
     let stderr = Arc::new(Mutex::new(VecDeque::new()));
     let tail = stderr.clone();
-    let stderr_done = tokio::spawn(async move {
+    let (stderr_reading, stderr_open) = watch::channel(());
+    tokio::spawn(async move {
+        // Dropped when this task ends.
+        let _reading = stderr_reading;
         let mut lines = BufReader::new(stderr_pipe).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             // Passed on, so whoever runs us sees why Claude Code failed.
@@ -537,6 +542,7 @@ pub fn spawn(opts: &Options) -> std::io::Result<(Claude, mpsc::UnboundedReceiver
             pending: Mutex::new(Some(HashMap::new())),
             next_id: AtomicU64::new(1),
             stderr,
+            stderr_open,
             child: Arc::new(tokio::sync::Mutex::new(child)),
         }),
     };
@@ -563,8 +569,7 @@ pub fn spawn(opts: &Options) -> std::io::Result<(Claude, mpsc::UnboundedReceiver
         }
         reader.wait_for_exit().await;
         // Its last words, in case they explain the exit.
-        let _ = tokio::time::timeout(Duration::from_secs(2), stderr_done).await;
-        let stderr = reader.stderr_tail();
+        let stderr = reader.last_words().await;
         reader.close(&stderr);
         let _ = tx.send(Event::Exited { stderr });
     });
@@ -706,8 +711,16 @@ impl Claude {
         }
     }
 
-    /// The last lines Claude Code wrote to stderr.
-    pub fn stderr_tail(&self) -> String {
+    /// The last lines an exited Claude Code wrote to stderr. They can still be
+    /// on their way when the process is gone, so this waits (briefly) for them.
+    pub async fn last_words(&self) -> String {
+        let mut open = self.inner.stderr_open.clone();
+        let _ = tokio::time::timeout(Duration::from_secs(2), open.changed()).await;
+        self.stderr_tail()
+    }
+
+    /// The last lines Claude Code wrote to stderr so far.
+    fn stderr_tail(&self) -> String {
         let lines = self.inner.stderr.lock().expect("stderr lock");
         lines.iter().cloned().collect::<Vec<_>>().join("\n")
     }
@@ -942,5 +955,27 @@ mod tests {
         assert_eq!(args[mode + 1], "acceptEdits");
         let model = args.iter().position(|a| a == "--model").unwrap();
         assert_eq!(args[model + 1], "opus");
+    }
+
+    /// Claude Code can be gone before we have read why.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn last_words_that_arrive_after_the_exit_are_kept() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("claude");
+        std::fs::write(
+            &executable,
+            "#!/bin/sh\n(sleep 0.3; echo 'No conversation found' >&2) &\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (claude, _events) = spawn(&Options {
+            executable,
+            ..opts(Start::Resume("gone".into()))
+        })
+        .unwrap();
+        claude.kill().await;
+        assert_eq!(claude.last_words().await, "No conversation found");
     }
 }
