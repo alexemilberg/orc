@@ -20,7 +20,7 @@
 //!
 //! Paths, JSON shapes and error codes follow the Go daemon's OpenAPI spec
 //! (`ControllersSessionView`, `ConversationSnapshotResponse`, ...), filled in
-//! as far as this port has the facts. Each chat runs Claude Code over ACP in
+//! as far as orcd has the facts. Each chat runs Claude Code over ACP in
 //! its own git worktree ([`crate::worktree`]); one task per session owns its
 //! agent ([`crate::chat`]).
 
@@ -115,7 +115,7 @@ pub struct Sessions {
 /// A file's size and when it was last written.
 type Stamp = (u64, Option<std::time::SystemTime>);
 
-/// `SpawnSessionRequest`, the parts this port uses.
+/// `SpawnSessionRequest`, the parts orcd uses.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpawnInput {
@@ -160,7 +160,7 @@ pub struct SpawnInput {
     pub locale: Option<String>,
 }
 
-/// `SendConversationMessageRequest`, the parts this port uses.
+/// `SendConversationMessageRequest`, the parts orcd uses.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendInput {
@@ -2522,7 +2522,7 @@ pub(crate) fn add_user_turn(
 
 // ── Views (Go shapes) ───────────────────────────────────────────────────────
 
-/// `ControllersSessionView`: every required field, plus what this port knows.
+/// `ControllersSessionView`: every required field, plus what orcd knows.
 /// `prs` is left empty; the chat lists and answers about one chat fill it in.
 pub fn session_view(s: &SessionRecord) -> Value {
     let (status, display_status) = if s.is_terminated {

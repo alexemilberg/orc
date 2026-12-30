@@ -1,8 +1,8 @@
 /*
- * Renderer styles for the slim Rust-preview app.
+ * Renderer styles for orc.
  *
  * Design tokens (./tokens.css) were taken over from the old Electron app
- * (legacy/agent-orchestrator/frontend/src/styles/tokens.css), and the @theme
+ * (frontend/src/styles/tokens.css), and the @theme
  * mapping and classic filled-button rules below were copied from its
  * frontend/src/renderer/styles.css, so the copied shadcn primitives render the
  * same. They are maintained here now. See DESIGN.md.

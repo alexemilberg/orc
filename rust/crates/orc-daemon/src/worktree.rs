@@ -7,7 +7,7 @@
 //!   `origin/HEAD`, else asking `origin` for its HEAD; it is fetched first, so
 //!   the session starts from the latest commit. A repository without a remote
 //!   has no such default; where the Go daemon then asks the user to configure
-//!   one, this port starts from the project's current branch (or commit).
+//!   one, orcd starts from the project's current branch (or commit).
 //! - Removing a worktree never throws work away: one with uncommitted changes
 //!   is kept, and the branch is deleted only if it never moved from where it
 //!   started (commits on it belong to the user).

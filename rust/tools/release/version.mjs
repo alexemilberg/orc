@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The Rust port's own version, separate from the fork's desktop app version.
+// orc's version.
 //
 //   node rust/tools/release/version.mjs                 print the version
 //   node rust/tools/release/version.mjs check [--tag orc-vX.Y.Z] [--github-output]
@@ -48,7 +48,7 @@ if (command === "set") {
 	for (const [key, text] of Object.entries(next)) writeFileSync(paths[key], text);
 	const { problems } = checkVersions(read());
 	if (problems.length) fail(`after set:\n  ${problems.join("\n  ")}`);
-	console.log(`Set the Rust port to ${version} (release tag ${tagFor(version)}).`);
+	console.log(`Set orc to ${version} (release tag ${tagFor(version)}).`);
 } else if (command === "check" || command === "print") {
 	const { version, problems } = checkVersions(read());
 	if (problems.length) fail(`the version is not consistent:\n  ${problems.join("\n  ")}`);

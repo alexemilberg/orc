@@ -1,4 +1,4 @@
-// Ported from the old app (legacy/agent-orchestrator, frontend/src/main/launch-command.ts).
+// Ported from the old app (frontend/src/main/launch-command.ts).
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import path from "node:path";
 

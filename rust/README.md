@@ -3,9 +3,9 @@
 orcd, a from-scratch Rust daemon, plus orc, a slim Electron app that drives
 it. It grows in small phases; each one ends with
 something that runs. It replaces the old Go backend and Electron app, which
-are no longer developed here: they are kept for reference as the
-`legacy/agent-orchestrator` submodule (see the [top-level README](../README.md)).
-Paths below that start with `backend/` or `frontend/` are in that submodule.
+are no longer developed (see the [top-level README](../README.md)). Paths below
+that start with `backend/` or `frontend/` are in
+[the old app's repository](https://github.com/alexemilberg/agent-orchestrator-forgejo/tree/5d2708674cdd97df5e72d555bc5ff77d895b851c).
 
 | Path | What it is |
 | --- | --- |
@@ -16,7 +16,7 @@ Paths below that start with `backend/` or `frontend/` are in that submodule.
 | `crates/orc-store` | SQLite storage: versioned migrations, projects, sessions and their conversations, the `change_log` and its live broadcast |
 | `crates/orcd` | The `orcd` binary (`serve`, `status`, `version`, `claude-acp`, `codex-acp`); `fake-acp-agent`, a scripted ACP agent, `fake-claude`, a scripted Claude Code, and `fake-codex`, a scripted Codex, for tests and demos; the end-to-end tests (`tests/api.rs`), which run them |
 | `desktop/` | Slim Electron + React supervisor (shadcn primitives, design tokens taken over from the old app) |
-| `tools/release` | The port's own version: check and bump it (see [Releases](#releases)) |
+| `tools/release` | orc's version: check and bump it (see [Releases](#releases)) |
 
 Crates for later phases are added when they are needed.
 
@@ -58,7 +58,7 @@ Later, roughly in order: a fast-mode picker, terminals, PR tracking (GitHub and 
 
 ### API compatibility
 
-Each endpoint the port implements uses the Go daemon's path and JSON shape from
+An endpoint the Go daemon also had uses its path and JSON shape from
 `backend/internal/httpd/apispec/openapi.yaml`, including the error envelope
 (`{error, code, message, requestId}`). The slim app can be built against the
 Go daemon first and then pointed at this one, and one contract test suite can
@@ -870,7 +870,7 @@ Rust binaries do not live in `src/bin/` (the old app's root `.gitignore`
 ignored every `bin/` folder): they are explicit `[[bin]]` targets elsewhere
 (e.g. `crates/orcd/fake-agent/main.rs`).
 
-Checks mirrored in CI (`.github/workflows/rust.yml`):
+Checks mirrored in CI (`.github/workflows/test.yml`):
 
 ```bash
 cd rust && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
@@ -895,7 +895,7 @@ fake agent and writes `rust/target/db-flow/database-flow.html`; see
 
 ## Releases
 
-The port has its own version, separate from the fork's desktop app: the cargo
+orc has one version: the cargo
 workspace version in `Cargo.toml` (and its crates in `Cargo.lock`) and
 `desktop/package.json` (and its lock file) must agree, which CI checks.
 Releases are GitHub Releases tagged `orc-v<version>`, never `v<version>`, and
@@ -903,7 +903,7 @@ are never marked "Latest", so they stay out of the fork's in-app updater.
 
 Releases are automatic and come from the commit messages, which follow
 [Conventional Commits](https://www.conventionalcommits.org/). On every push to
-main, `.github/workflows/release-please.yml` runs
+main, `.github/workflows/version.yml` runs
 [release-please](https://github.com/googleapis/release-please) (configured in
 `release-please-config.json`; the last released version is in
 `.release-please-manifest.json`) over the commits under `rust/` since the last
@@ -929,9 +929,9 @@ node rust/tools/release/version.mjs              # print the version
 node rust/tools/release/version.mjs check        # what CI runs
 ```
 
-Once the `Rust port` workflow passes on the merged version bump,
-`.github/workflows/rust-release.yml` builds the version if `orc-v<version>` does
-not exist yet and publishes it; a push that changes no version releases
+On every push to main, `.github/workflows/publish.yml` runs the tests. Beside them
+it builds the version if `orc-v<version>` does
+not exist yet, and publishes it once both pass; a push that changes no version releases
 nothing. It can also be run by hand from the Actions tab for any ref whose
 version has no release. The release notes are the version's `CHANGELOG.md`
 section (or GitHub's generated notes when it has none), and the workflow then
@@ -941,7 +941,7 @@ release-please opens no next one.
 All this needs a `RELEASE_PLEASE_TOKEN` secret: a fine-grained token for this
 repository with read and write access to contents and pull requests. GitHub's
 own token may not open pull requests here, and a merge made with it would not
-start the `Rust port` workflow, so no release would follow.
+start the Publish workflow, so no release would follow.
 
 **Windows x64:** an unsigned NSIS installer,
 `orc-<version>-windows-x64-setup.exe` (`desktop/makers/maker-nsis.ts`, a slim

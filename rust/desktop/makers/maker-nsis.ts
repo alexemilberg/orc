@@ -3,8 +3,7 @@ import { MakerBase, type MakerOptions } from "@electron-forge/maker-base";
 import type { ForgePlatform } from "@electron-forge/shared-types";
 
 // A Windows NSIS installer, a slim copy of the old app's
-// frontend/makers/maker-nsis.ts (in the legacy/agent-orchestrator
-// submodule): Electron Forge has no NSIS maker, so this
+// frontend/makers/maker-nsis.ts: Electron Forge has no NSIS maker, so this
 // bridges to electron-builder's `buildForge` (whose Forge v5 function API
 // Forge 7's class-based loader cannot load directly). Code signing is left
 // out until orc has a certificate; builds are unsigned.

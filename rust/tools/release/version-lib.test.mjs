@@ -105,7 +105,7 @@ test("a stale file is reported", () => {
 	assert.match(problems[0], /package\.json is 0\.0\.9/);
 });
 
-test("set rewrites only the port's versions", () => {
+test("set rewrites only orc's versions", () => {
 	const next = setVersions(files, "0.2.0-beta.1");
 	assert.deepEqual(checkVersions(next), { version: "0.2.0-beta.1", problems: [] });
 	assert.match(next.cargoToml, /foo = \{ version = "1" \}/);

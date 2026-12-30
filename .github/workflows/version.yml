@@ -1,6 +1,7 @@
-name: Release PR
+name: Version
+run-name: ${{ github.event_name == 'workflow_run' && format('After Publish of {0}', github.event.workflow_run.display_title) || '' }}
 
-# Releases orc, the Rust port, from the Conventional Commits that land on main
+# Picks orc's next version from the Conventional Commits that land on main
 # under rust/ (release-please-config.json), with nobody in the loop: fix: bumps
 # the patch version, feat: the minor one (and, before 1.0, so does a breaking
 # change); refactor:, docs:, ci:, chore: and the like release nothing.
@@ -8,8 +9,8 @@ name: Release PR
 # release-please opens a release pull request that bumps the version in every
 # file that carries it (rust/tools/release/version.mjs checks them) and adds the
 # changes to rust/CHANGELOG.md, and this workflow merges it straight away.
-# rust-release.yml then builds and publishes the new orc-v<version> once the
-# "Rust port" workflow passes on main, and marks the pull request released.
+# publish.yml then tests, builds and publishes the new orc-v<version> on main, and
+# marks the pull request released.
 # Label a release pull request "autorelease: hold" to keep it open instead.
 #
 # It needs a RELEASE_PLEASE_TOKEN secret (a fine-grained token with contents and
@@ -21,7 +22,7 @@ on:
     branches: [main]
   # After a release, pick up what landed on main while it was building.
   workflow_run:
-    workflows: [Rust port release]
+    workflows: [Publish]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -36,13 +37,14 @@ concurrency:
 
 jobs:
   release-pr:
+    name: Open and merge the release pull request
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
     steps:
       # release-please opens no release pull request while a merged one is
-      # still labelled pending. rust-release.yml labels it once it publishes;
+      # still labelled pending. publish.yml labels it once it publishes;
       # this catches one whose version was released some other way (a version
       # bumped by hand, or a release run by hand).
       - name: Mark already released pull requests
@@ -61,10 +63,10 @@ jobs:
           done
 
       # A merged release pull request has bumped the version, but its tag only
-      # exists once rust-release.yml has built and published it. Until then
+      # exists once publish.yml has built and published it. Until then
       # release-please cannot find the last release and would read the whole
       # history as unreleased (that made a bogus 0.8.0), so wait: this
-      # workflow runs again when rust-release.yml finishes.
+      # workflow runs again when publish.yml finishes.
       - id: ready
         name: Wait for the last release to be published
         run: |
@@ -131,7 +133,7 @@ jobs:
         run: node rust/tools/release/version.mjs check
 
       # Merged with RELEASE_PLEASE_TOKEN, so the push to main runs the
-      # "Rust port" workflow and, once it passes, the release.
+      # Publish workflow.
       - if: steps.pr.outputs.number
         name: Merge the release pull request
         env:
@@ -150,7 +152,7 @@ jobs:
           fi
           # --admin: a fresh release pull request has not run the "ci" check that
           # main's rules can require. The release itself still waits for the
-          # "Rust port" workflow on main. The token's owner must be allowed to
+          # tests on main. The token's owner must be allowed to
           # bypass those rules.
           #
           # GitHub works out whether a fresh pull request can merge in the

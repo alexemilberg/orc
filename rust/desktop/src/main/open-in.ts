@@ -1,6 +1,6 @@
 // "Open in": finds the editors, file manager and terminals installed on this
 // machine and opens a chat's worktree in one. Detection follows the old app's
-// editor handoff (legacy/agent-orchestrator, frontend/src/main/editor-handoff.ts):
+// editor handoff (frontend/src/main/editor-handoff.ts):
 // PATH first, then each platform's usual install folders.
 import { closeSync, constants, lstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import path from "node:path";

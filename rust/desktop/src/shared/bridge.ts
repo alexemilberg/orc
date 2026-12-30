@@ -501,7 +501,7 @@ export interface ConversationSnapshot {
 	usage?: ConversationUsage | null;
 }
 
-/** `ConversationTurnSettingsPayload` (the parts this port uses). */
+/** `ConversationTurnSettingsPayload` (the parts orc uses). */
 export interface TurnSettings {
 	/** The agent's model id (`opus`, ...); absent for its default. */
 	model?: string;

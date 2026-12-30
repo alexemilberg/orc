@@ -1,4 +1,4 @@
-//! `orcd`: the Rust port's daemon and CLI.
+//! `orcd`: orc's daemon and CLI.
 //!
 //! ```text
 //! orcd serve [--port N] [--listen ADDR] [--allow-insecure-http] [--exit-on-stdin-close]

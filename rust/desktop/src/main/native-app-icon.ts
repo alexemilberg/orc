@@ -1,4 +1,4 @@
-// Ported from the old app (legacy/agent-orchestrator, frontend/src/main/native-app-icon.ts).
+// Ported from the old app (frontend/src/main/native-app-icon.ts).
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
