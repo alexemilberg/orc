@@ -52,6 +52,7 @@ use crate::commands;
 use crate::elsewhere;
 use crate::envelope::ApiError;
 use crate::projects::{self, MAX_DISPLAY_NAME_LEN, Projects};
+use crate::pull_requests;
 use crate::sent;
 use crate::settings::{self, SettingsInput};
 use crate::workspace_git::{self, ReadError};
@@ -1148,21 +1149,43 @@ impl Sessions {
     }
 
     pub async fn list(&self, project: Option<String>) -> Result<Vec<Value>, ApiError> {
-        let rows = self
+        let (rows, mut prs) = self
             .store
-            .read(move |c| sessions::list(c, project.as_deref().filter(|p| !p.is_empty())))
+            .read(move |c| {
+                let rows = sessions::list(c, project.as_deref().filter(|p| !p.is_empty()))?;
+                Ok((rows, pull_requests::facts(c, None)?))
+            })
             .await
             .map_err(internal)?;
         // Bots have a list of their own ([`crate::bots`]).
         Ok(rows
             .iter()
             .filter(|s| !is_bot(s) && !is_bot_task(s))
-            .map(session_view)
+            .map(|s| {
+                let mut view = session_view(s);
+                if let Some(prs) = prs.remove(&s.id) {
+                    view["prs"] = json!(prs);
+                }
+                view
+            })
             .collect())
     }
 
     pub async fn get(&self, id: &str) -> Result<Value, ApiError> {
-        Ok(session_view(&self.load(id).await?))
+        self.view(&self.load(id).await?).await
+    }
+
+    /// The chat's view with its pull requests.
+    async fn view(&self, session: &SessionRecord) -> Result<Value, ApiError> {
+        let id = session.id.clone();
+        let prs = self
+            .store
+            .read(move |c| pull_requests::facts(c, Some(&id)))
+            .await
+            .map_err(internal)?;
+        let mut view = session_view(session);
+        view["prs"] = json!(prs.into_values().next().unwrap_or_default());
+        Ok(view)
     }
 
     /// Ends a chat: stops its agent, cancels what is open, marks it terminated.
@@ -1214,7 +1237,7 @@ impl Sessions {
             return Err(terminated());
         }
         if session.done_at.is_some() == done && !(done && session.ends_at.is_some()) {
-            return Ok(session_view(&session));
+            return self.view(&session).await;
         }
         let sid = id.to_string();
         let (session, _) = self
@@ -1231,7 +1254,7 @@ impl Sessions {
             })
             .await
             .map_err(internal)?;
-        Ok(session_view(&session))
+        self.view(&session).await
     }
 
     /// Marks a chat done for good, or takes that back: `Some` schedules the
@@ -1253,7 +1276,7 @@ impl Sessions {
         // An earlier schedule keeps its time.
         if at.is_some() == session.ends_at.is_some() && !(at.is_some() && session.done_at.is_some())
         {
-            return Ok(session_view(&session));
+            return self.view(&session).await;
         }
         let sid = id.to_string();
         let (session, _) = self
@@ -1270,7 +1293,7 @@ impl Sessions {
             })
             .await
             .map_err(internal)?;
-        Ok(session_view(&session))
+        self.view(&session).await
     }
 
     /// Ends the chats whose scheduled end is at or before `now`. Returns their ids.
@@ -2441,6 +2464,7 @@ pub(crate) fn add_user_turn(
 // ── Views (Go shapes) ───────────────────────────────────────────────────────
 
 /// `ControllersSessionView`: every required field, plus what this port knows.
+/// `prs` is left empty; the chat lists and answers about one chat fill it in.
 pub fn session_view(s: &SessionRecord) -> Value {
     let (status, display_status) = if s.is_terminated {
         ("terminated", "Terminated")
