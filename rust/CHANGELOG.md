@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.55.1](https://github.com/alexemilberg/orc/compare/orc-v0.55.0...orc-v0.55.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **desktop:** keep a lone tab over the message box as wide as its label ([290d30c](https://github.com/alexemilberg/orc/commit/290d30c875ff9bd4d35ab28d7737ee46dbd12701))
+* **desktop:** keep a lone tab over the message box as wide as its label ([48f51ac](https://github.com/alexemilberg/orc/commit/48f51ac96afecf3a111a77a0e510f4e5d25b76e3))
+
 ## [0.55.0](https://github.com/alexemilberg/orc/compare/orc-v0.54.0...orc-v0.55.0) (2027-01-01)
 
 
