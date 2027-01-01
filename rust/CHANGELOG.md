@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.51.1](https://github.com/alexemilberg/orc/compare/orc-v0.51.0...orc-v0.51.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **desktop-rune:** show the focus border on a chat's message box ([06e1a9d](https://github.com/alexemilberg/orc/commit/06e1a9d97ed8ca0affa7127f634e2650873d2d07))
+
 ## [0.51.0](https://github.com/alexemilberg/orc/compare/orc-v0.50.0...orc-v0.51.0) (2027-01-01)
 
 
