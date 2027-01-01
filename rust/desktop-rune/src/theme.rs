@@ -44,13 +44,6 @@ pub struct Tint {
     pub text: Color,
 }
 
-impl Tint {
-    /// For a button on a row that may be filled: where the row has this same fill, fill and text swap.
-    pub fn over(self, row: Option<Tint>) -> Self {
-        if row == Some(self) { Self { fill: self.text, hover: self.text, text: self.fill } } else { self }
-    }
-}
-
 pub struct Theme {
     pub dark: bool,
     pub kit: Kit,
