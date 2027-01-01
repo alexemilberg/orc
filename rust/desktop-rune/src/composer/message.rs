@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use rune::{Anim, Curve, Cx, Easing, El, Spring, Tx, col, el, row};
+use rune::{Anim, Color, Curve, Cx, Easing, El, Spring, Transition, Tx, col, el, row};
 
 use super::calls::Attached;
 use super::choices::Pick;
@@ -128,9 +128,6 @@ pub fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, m: Message) -> El {
     );
 
     let radius = if flush { 0.0 } else { RADIUS_LG };
-    // The fill apart from the box, so that its corners ease and its size still follows the window at once.
-    // Behind the box rather than in it: Rune paints a box's focus ring under its children.
-    let back = el().key("back").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.card).radius(radius).animated_changes().motion(CORNERS).frame_motion(Anim::INSTANT);
     let body = col()
         .w_full()
         .gap(4.0)
@@ -139,7 +136,7 @@ pub fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, m: Message) -> El {
         .children(attachments::tiles(app, ui, &key))
         .child(text)
         .child(row().w_full().h(28.0).gap(8.0).center_y().justify_between().child(left).child(right));
-    let field = col().w_full().child(back).child(editor::frame(app, ui, &key, closed || sending, body));
+    let field = col().w_full().child(back(t.card, radius)).child(editor::frame(app, ui, &key, closed || sending, body));
     let (side, above) = if flush { (0.0, 0.0) } else { (24.0, 12.0) };
     let beside = |key: &str| el().key(key).animated_changes().animated_width(side, SETTLE);
     let space = |key: &str| el().key(key).animated_changes().animated_height(above, SETTLE);
@@ -166,6 +163,21 @@ pub fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, m: Message) -> El {
             tx.animated();
         }
     })
+}
+
+/// The box's fill, apart from the box, so that its corners ease and its size still follows the window at once.
+/// Behind the box rather than in it: Rune paints a box's focus ring under its children.
+fn back(fill: Color, radius: f32) -> El {
+    el()
+        .key("back")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(fill)
+        .radius(radius)
+        .animated_changes()
+        .motion(CORNERS)
+        .frame_motion(Anim::INSTANT)
+        // There at once: `animated_changes` would also have it fade in when a chat opens.
+        .transition(Transition::none())
 }
 
 /// The settings as the daemon reports them, or the pick that is on its way.
@@ -239,4 +251,32 @@ fn stop(app: &mut App, key: &str, chat: &str) {
             }
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The page as `shell::view` has it: a box for the chat that is open, or none.
+    fn page(chat: &Option<&'static str>, _: &mut Cx<Option<&'static str>>) -> El {
+        let open = chat.map(|id| col().key(id).size(200.0, 80.0).child(back(Color::WHITE, 8.0)));
+        col().w_full().h_full().instant_changes().children(open)
+    }
+
+    #[test]
+    fn a_chat_opens_with_its_box_filled() {
+        let spec = rune::AppSpec::new("test", (300.0, 200.0), || None, page);
+        let mut rt = rune::App::new(spec).headless_runtime((300.0, 200.0), rune::Env::default());
+        rt.frame(1.0 / 60.0);
+        for chat in ["one", "two"] {
+            rt.update(move |open, tx| {
+                *open = Some(chat);
+                // As a press does.
+                tx.animated();
+            });
+            rt.frame(1.0 / 120.0);
+            let fills: Vec<_> = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("back")).map(|e| e.opacity).collect();
+            assert!(fills.contains(&1.0), "{chat}: {fills:?}");
+        }
+    }
 }
