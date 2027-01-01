@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.57.1](https://github.com/alexemilberg/orc/compare/orc-v0.57.0...orc-v0.57.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **desktop-rune:** colour only the icons of Archive and Done on hover ([c661334](https://github.com/alexemilberg/orc/commit/c66133432743b135675ad60f7413e1859a9ef6f3))
+* **desktop-rune:** colour only the icons of Archive and Done on hover ([ef9a982](https://github.com/alexemilberg/orc/commit/ef9a982393febce73b3f745ec7a32ca55fff5d59))
+
 ## [0.57.0](https://github.com/alexemilberg/orc/compare/orc-v0.56.0...orc-v0.57.0) (2027-01-01)
 
 
