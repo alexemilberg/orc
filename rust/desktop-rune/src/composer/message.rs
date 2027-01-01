@@ -97,7 +97,7 @@ pub fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, m: Message) -> El {
             disabled: !online,
             on: Rc::new(move |app: &mut App, pick: Pick, _: &mut Tx| change_settings(app, &own, &id, &pick)),
         };
-        left = left.child(attachments::button(ui, &key, sending)).child(pickers::agent_model(app, ui, &p)).children(pickers::effort(app, ui, &p));
+        left = left.child(attachments::button(ui, &key, sending)).child(pickers::agent_model(app, ui, &p)).children(pickers::effort(app, ui, &p)).children(pickers::fast(ui, &p));
         if !plain {
             right = right.child(pickers::permission(app, ui, &p)).children(pickers::plan_pill(ui, &p));
         }

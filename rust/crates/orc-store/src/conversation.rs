@@ -690,6 +690,7 @@ mod tests {
             ends_at: None,
             model: String::new(),
             effort: String::new(),
+            fast: String::new(),
             permission_mode: String::new(),
             config_options: String::new(),
             commands: String::new(),
@@ -707,6 +708,7 @@ mod tests {
                 let mut first = session("p-1", "p", 1);
                 first.model = "opus".into();
                 first.effort = "high".into();
+                first.fast = "on".into();
                 first.permission_mode = "plan".into();
                 sessions::insert(c, &first)?;
                 sessions::insert(c, &session("p-2", "p", 2))?;
@@ -736,6 +738,7 @@ mod tests {
                         config_options: Some(r#"[{"id":"newer"}]"#.into()),
                         model: Some("haiku".into()),
                         effort: Some("low".into()),
+                        fast: Some("off".into()),
                         ..Default::default()
                     },
                     later,
@@ -744,6 +747,8 @@ mod tests {
                 assert_eq!((got.context_used, got.context_window), (52_000, 200_000));
                 assert_eq!(got.model, "opus", "untouched by another chat");
                 assert_eq!(got.effort, "high");
+                assert_eq!(got.fast, "on");
+                assert_eq!(sessions::get(c, "p-2")?.unwrap().fast, "off");
                 assert_eq!(
                     sessions::latest_config_options(c, "claude-code")?,
                     Some((r#"[{"id":"newer"}]"#.into(), true)),

@@ -356,6 +356,10 @@ const MIGRATIONS: &[&str] = &[
     );
     ALTER TABLE projects ADD COLUMN settings TEXT NOT NULL DEFAULT '{}';
     "#,
+    // 26: the chat's fast mode, `on` or `off`; empty for the agent's default.
+    r#"
+    ALTER TABLE sessions ADD COLUMN fast TEXT NOT NULL DEFAULT '';
+    "#,
 ];
 
 /// The schema version this build writes.
@@ -399,7 +403,7 @@ mod tests {
         assert_eq!(version, LATEST);
         conn.execute(
             "SELECT branch, base_ref, base_sha, workspace_kind, workspace_state, workspace_note,
-                 model, effort, permission_mode, config_options, context_used, context_window, commands, commands_at, done_at
+                 model, effort, fast, permission_mode, config_options, context_used, context_window, commands, commands_at, done_at
              FROM sessions",
             [],
         )

@@ -56,7 +56,7 @@ now; clicking one opens its conversation in a tab (see [Chat](#chat)). Ctrl+B
 rail. The sidebar shows Claude's five-hour and weekly usage limits (see
 [Usage limits](#usage-limits)).
 
-Later, roughly in order: a fast-mode picker, terminals, PR tracking (GitHub and Forgejo).
+Later, roughly in order: terminals, PR tracking (GitHub and Forgejo).
 
 ### API compatibility
 
@@ -479,7 +479,7 @@ shown idle and hibernated (`hibernatedAt`, snapshot controller
 `hibernated`); turns that were running are marked `interrupted`
 (`DAEMON_RESTARTED`). Several messages at once start one agent.
 
-**Not yet** (later phases): a fast-mode picker; compacting;
+**Not yet** (later phases): compacting;
 steering, editing and branching turns; conversation paging;
 hibernating idle chats on purpose; other agents.
 
@@ -487,7 +487,7 @@ hibernating idle chats on purpose; other agents.
 
 Claude Code advertises its settings as ACP `configOptions` (a `mode` select
 for its permission modes, a `model` select, and others). The daemon stores
-each chat's catalog, the model, effort (migration 24) and mode the chat runs
+each chat's catalog, the model, effort (migration 24), fast mode (migration 26) and mode the chat runs
 with, and the context usage from `usage_update` (migration 6), and answers in the Go shapes:
 
 - `POST /api/v1/sessions` takes `model`, `effort`, `permissionMode` (`default`,
@@ -501,17 +501,18 @@ with, and the context usage from `usage_update` (migration 6), and answers in th
   Claude Code's and Codex's models carry `efforts` (the levels the model
   takes) and, for Codex, `defaultEffort`. An agent's effort option lists only
   the current model's levels, so our drivers add every model's in
-  `_meta.orc` of the model choices.
+  `_meta.orc` of the model choices. Claude Code's models also carry `fast`
+  (Rust-only): whether the model has fast mode.
 - `PATCH /api/v1/sessions/{id}/conversation/settings` with `model`,
   `reasoningEffort` (`default` for the model's own), `approvalMode`,
-  `planMode`: applied to a running agent at once, otherwise
+  `planMode` and, Rust-only, `fastMode` (Claude Code): applied to a running agent at once, otherwise
   stored and applied when it next starts (after a restart the resumed agent
   gets the chat's settings back). Plan mode is one of Claude Code's modes,
   so naming an approval mode leaves it unless `planMode: true` is sent too.
   A Cursor or Grok mode that launches differently restarts the agent (see
   above). A new model keeps the effort if it has that level. Errors:
   `INVALID_APPROVAL_MODE`, `MODEL_NOT_OFFERED`, `EFFORT_NOT_OFFERED`,
-  `PERMISSION_MODE_NOT_OFFERED`, `CHAT_SETTINGS_FAILED`, `CHAT_BUSY`,
+  `FAST_MODE_NOT_OFFERED`, `PERMISSION_MODE_NOT_OFFERED`, `CHAT_SETTINGS_FAILED`, `CHAT_BUSY`,
   `CHAT_RESTART_FAILED`.
 - The conversation snapshot carries `settings` and `usage` (`contextUsed`,
   `contextWindow`; null until reported). The agent changing mode on its own
@@ -547,7 +548,8 @@ offered. For OpenCode they map to the `orc-*` agents above and its own `plan`
 agent (its `build` and your agents are not offered), shown under the same
 names. Codex's, Cursor's and Grok's are Go's own (the tables above). The slim
 app's composers show the agent, model, effort and permission pickers, and a
-ring for the context window that turns amber at 70% and red at 90%.
+ring for the context window that turns amber at 70% and red at 90%. A
+conversation's message box also has a fast mode switch where the model has it.
 
 ### Usage limits
 

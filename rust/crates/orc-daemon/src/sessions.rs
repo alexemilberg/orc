@@ -707,6 +707,7 @@ impl Sessions {
             &SettingsInput {
                 model: input.model,
                 reasoning_effort: input.effort,
+                fast_mode: None,
                 approval_mode: input.permission_mode,
                 plan_mode: input.plan_mode,
             },
@@ -782,6 +783,7 @@ impl Sessions {
                     ends_at: None,
                     model: wanted.model.unwrap_or_default(),
                     effort: wanted.effort.unwrap_or_default(),
+                    fast: String::new(),
                     permission_mode: wanted.mode.unwrap_or_default(),
                     config_options: String::new(),
                     commands: String::new(),
@@ -982,6 +984,7 @@ impl Sessions {
                     ends_at: None,
                     model,
                     effort,
+                    fast: String::new(),
                     permission_mode: String::new(),
                     config_options: String::new(),
                     commands: String::new(),
@@ -1066,6 +1069,7 @@ impl Sessions {
         let input = SettingsInput {
             model,
             reasoning_effort: effort,
+            fast_mode: None,
             approval_mode: None,
             plan_mode: None,
         };
@@ -2065,6 +2069,7 @@ impl Sessions {
             &catalog,
             &session.model,
             &session.effort,
+            &session.fast,
             &session.permission_mode,
         ))
     }
@@ -2145,13 +2150,13 @@ impl Sessions {
     pub async fn agent_models(&self, agent: &str) -> Result<Value, ApiError> {
         let harness = Harness::parse(agent).ok_or_else(|| unknown_harness(agent, true))?;
         let catalog = self.agent_catalog(agent).await?;
-        let mut view = settings::models_view(harness, &catalog, "", "", "");
+        let mut view = settings::models_view(harness, &catalog, "", "", "", "");
         view["agentId"] = json!(agent);
         Ok(view)
     }
 
-    /// `PATCH .../conversation/settings`: changes the chat's model, effort
-    /// and/or permission mode. A running agent gets them now; otherwise they are
+    /// `PATCH .../conversation/settings`: changes the chat's model, effort,
+    /// fast mode and/or permission mode. A running agent gets them now; otherwise they are
     /// stored and given to the agent when it next starts. A mode that
     /// launches the agent differently (Cursor's and Grok's auto and bypass)
     /// restarts a running agent, which reopens the conversation.
@@ -2181,6 +2186,7 @@ impl Sessions {
                 harness,
                 &session.model,
                 &session.effort,
+                &session.fast,
                 &session.permission_mode,
             ));
         }
@@ -2218,6 +2224,10 @@ impl Sessions {
             let new = change.model.as_deref()?;
             settings::effort_after_model(&catalog, &session.effort, &session.model, new)
         });
+        let fast = change.fast.clone().or_else(|| {
+            let new = change.model.as_deref()?;
+            settings::fast_after_model(&catalog, new)
+        });
         let sid = id.to_string();
         let (session, _) = self
             .store
@@ -2229,6 +2239,7 @@ impl Sessions {
                         &SessionPatch {
                             model: change.model,
                             effort,
+                            fast,
                             permission_mode: change.mode,
                             ..Default::default()
                         },
@@ -2245,6 +2256,7 @@ impl Sessions {
             harness,
             &session.model,
             &session.effort,
+            &session.fast,
             &session.permission_mode,
         ))
     }
@@ -2837,7 +2849,7 @@ pub fn snapshot_view(s: &SessionRecord, conv: &conversation::Conversation, live:
         "turns": turns,
         "messages": messages,
         "activities": activities,
-        "settings": settings::selected_view(Harness::of_record(&s.harness), &s.model, &s.effort, &s.permission_mode),
+        "settings": settings::selected_view(Harness::of_record(&s.harness), &s.model, &s.effort, &s.fast, &s.permission_mode),
         "usage": usage_view(s),
     })
 }
@@ -3192,6 +3204,7 @@ mod tests {
             ends_at: None,
             model: String::new(),
             effort: String::new(),
+            fast: String::new(),
             permission_mode: String::new(),
             config_options: String::new(),
             commands: String::new(),

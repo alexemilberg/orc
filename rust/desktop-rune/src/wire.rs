@@ -95,6 +95,7 @@ wire! {
     TurnSettings {
         #[serde(skip_serializing_if = "Option::is_none")] model: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")] reasoning_effort: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")] fast_mode: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")] approval_mode: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")] plan_mode: Option<bool>,
     }
@@ -107,7 +108,7 @@ wire! {
         turns: Vec<Turn>, messages: Vec<Message>, activities: Vec<Activity>, settings: Option<TurnSettings>, usage: Option<Usage>,
         background: Vec<BackgroundTask>,
     }
-    ChatModel { id: String, display_name: String, description: Option<String>, default: bool, efforts: Option<Vec<String>>, default_effort: Option<String>, }
+    ChatModel { id: String, display_name: String, description: Option<String>, default: bool, efforts: Option<Vec<String>>, default_effort: Option<String>, fast: Option<bool>, }
     PermissionModeChoice { approval_mode: String, plan_mode: bool, name: String, description: Option<String>, }
     ModelsResponse { models: Vec<ChatModel>, selected: TurnSettings, permission_modes: Vec<PermissionModeChoice>, }
     Skill { name: String, display_name: String, description: Option<String>, input_hint: Option<String>, source: Option<String>, }

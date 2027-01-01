@@ -1,11 +1,11 @@
-//! A chat's model, effort and permission mode, and the agent's settings catalog.
+//! A chat's model, effort, fast mode and permission mode, and the agent's settings catalog.
 //!
 //! Agents over ACP advertise their settings as `configOptions`: usually a
 //! `mode` select and a `model` select, among others. The daemon stores the
 //! catalog per chat, the values the chat runs with, and answers in the Go
 //! API's shapes: `ConversationTurnSettingsPayload` (`approvalMode`,
 //! `planMode`, `model`, `reasoningEffort`) and `ConversationModelsResponse`, plus a Rust-only
-//! `permissionModes` list for the picker.
+//! `fastMode` switch and a `permissionModes` list for the picker.
 //!
 //! Go's approval modes map onto each agent's modes ([`modes`]). Where the
 //! agent's `mode` select *is* its permission modes, the chat stores the
@@ -36,7 +36,7 @@ use orc_acp::{ConfigChoice, ConfigOption, parse_config_options};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent::{Harness, supports_effort};
+use crate::agent::{Harness, supports_effort, supports_fast};
 use crate::envelope::ApiError;
 
 /// What a mode needs from the agent's launch. Chat modes that differ in this
@@ -350,7 +350,10 @@ pub fn to_stored(catalog: &[ConfigOption]) -> String {
 /// The kind ([`find`]) of the effort option.
 pub const EFFORT: &str = "thought_level";
 
-/// The catalog's option for `kind` (`mode`, `model` or [`EFFORT`]): by
+/// The kind ([`find`]) of the fast mode option: a select of `on` and `off`.
+pub const FAST: &str = "fast";
+
+/// The catalog's option for `kind` (`mode`, `model`, [`EFFORT`] or [`FAST`]): by
 /// category, else by id.
 pub fn find<'a>(catalog: &'a [ConfigOption], kind: &str) -> Option<&'a ConfigOption> {
     catalog
@@ -395,6 +398,27 @@ fn is_default(model: &ConfigChoice) -> bool {
             .is_some_and(|m| m["orc"]["default"] == true)
 }
 
+/// The catalog's choice for `model` (empty: the agent's default).
+fn model_choice<'a>(catalog: &'a [ConfigOption], model: &str) -> Option<&'a ConfigChoice> {
+    find(catalog, "model")?.choices().iter().find(|c| {
+        if model.is_empty() {
+            is_default(c)
+        } else {
+            c.value == model
+        }
+    })
+}
+
+/// Whether `model` has fast mode. `None`: not known (a catalog from before
+/// the driver said so tells only that the current model has it).
+fn has_fast(catalog: &[ConfigOption], model: &ConfigChoice) -> Option<bool> {
+    let said = model.meta.as_ref().and_then(|m| m["orc"]["fast"].as_bool());
+    said.or_else(|| {
+        let current = current(catalog, "model") == Some(model.value.as_str());
+        (current && find(catalog, FAST).is_some()).then_some(true)
+    })
+}
+
 /// The effort levels `model` takes, `default` left out. `None`: not known (a
 /// catalog from before the drivers said so tells only the current model's).
 fn efforts(catalog: &[ConfigOption], model: &ConfigChoice) -> Option<Vec<String>> {
@@ -420,15 +444,18 @@ fn default_effort(model: &ConfigChoice) -> Option<&str> {
     model.meta.as_ref()?["orc"]["defaultEffort"].as_str()
 }
 
-/// `ConversationTurnSettingsPayload` for the chat's model, effort and mode.
-/// The agent's default effort is left out.
-pub fn selected_view(harness: Harness, model: &str, effort: &str, mode: &str) -> Value {
+/// `ConversationTurnSettingsPayload` for the chat's model, effort, fast mode
+/// and mode. The agent's default effort is left out, and fast mode unless on.
+pub fn selected_view(harness: Harness, model: &str, effort: &str, fast: &str, mode: &str) -> Value {
     let mut v = json!({});
     if !model.is_empty() {
         v["model"] = json!(model);
     }
     if !effort.is_empty() && effort != "default" {
         v["reasoningEffort"] = json!(effort);
+    }
+    if fast == "on" {
+        v["fastMode"] = json!(true);
     }
     if let Some((approval, plan)) = go_mode(harness, mode) {
         v["approvalMode"] = json!(approval);
@@ -445,6 +472,7 @@ pub fn models_view(
     catalog: &[ConfigOption],
     model: &str,
     effort: &str,
+    fast: &str,
     mode: &str,
 ) -> Value {
     let models: Vec<Value> = find(catalog, "model")
@@ -465,6 +493,11 @@ pub fn models_view(
                             m["defaultEffort"] = json!(level);
                         }
                     }
+                    if supports_fast(harness)
+                        && let Some(fast) = has_fast(catalog, c)
+                    {
+                        m["fast"] = json!(fast);
+                    }
                     if let Some(d) = &c.description {
                         m["description"] = json!(d);
                     }
@@ -475,7 +508,7 @@ pub fn models_view(
         .unwrap_or_default();
     json!({
         "models": models,
-        "selected": selected_view(harness, model, effort, mode),
+        "selected": selected_view(harness, model, effort, fast, mode),
         "permissionModes": permission_modes(harness, catalog),
     })
 }
@@ -533,23 +566,26 @@ pub struct SettingsInput {
     #[serde(default)]
     pub reasoning_effort: Option<String>,
     #[serde(default)]
+    pub fast_mode: Option<bool>,
+    #[serde(default)]
     pub approval_mode: Option<String>,
     #[serde(default)]
     pub plan_mode: Option<bool>,
 }
 
-/// What to change: the model, its effort and the agent's mode id (`None`:
-/// unchanged).
+/// What to change: the model, its effort, fast mode (`on` or `off`) and the
+/// agent's mode id (`None`: unchanged).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Change {
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub fast: Option<String>,
     pub mode: Option<String>,
 }
 
 impl Change {
     pub fn is_empty(&self) -> bool {
-        self.model.is_none() && self.effort.is_none() && self.mode.is_none()
+        self.model.is_none() && self.effort.is_none() && self.fast.is_none() && self.mode.is_none()
     }
 }
 
@@ -573,12 +609,7 @@ fn resolve_effort(
     let Some(wanted) = wanted.map(str::trim).filter(|e| !e.is_empty()) else {
         return Ok(None);
     };
-    let choice = find(catalog, "model").and_then(|o| {
-        o.choices().iter().find(|c| match model {
-            "" => is_default(c),
-            model => c.value == model,
-        })
-    });
+    let choice = model_choice(catalog, model);
     if wanted == "default" {
         let own = choice.and_then(default_effort).unwrap_or(wanted);
         return Ok(Some(own.to_string()));
@@ -619,6 +650,40 @@ pub fn effort_not_offered(effort: &str) -> ApiError {
     )
 }
 
+/// The fast mode to set for `wanted` with `model` (empty: the agent's
+/// default). Turning it off where there is none changes nothing.
+fn resolve_fast(
+    harness: Harness,
+    wanted: Option<bool>,
+    model: &str,
+    catalog: &[ConfigOption],
+) -> Result<Option<String>, ApiError> {
+    let Some(on) = wanted else { return Ok(None) };
+    let has = supports_fast(harness)
+        && model_choice(catalog, model)
+            .and_then(|c| has_fast(catalog, c))
+            .unwrap_or(true);
+    match (has, on) {
+        (true, on) => Ok(Some(if on { "on" } else { "off" }.to_string())),
+        (false, false) => Ok(None),
+        (false, true) => Err(fast_not_offered()),
+    }
+}
+
+/// The fast mode to store for a chat whose agent is not running when its
+/// model becomes `new`: none (`Some("")`) where that model has none.
+pub fn fast_after_model(catalog: &[ConfigOption], new: &str) -> Option<String> {
+    let has = model_choice(catalog, new).and_then(|c| has_fast(catalog, c));
+    (has == Some(false)).then(String::new)
+}
+
+pub fn fast_not_offered() -> ApiError {
+    ApiError::bad_request(
+        "FAST_MODE_NOT_OFFERED",
+        "This model does not offer fast mode.",
+    )
+}
+
 /// Resolves Go's fields against the chat's current model, mode and catalog.
 /// In Claude Code and OpenCode plan mode is one of the permission modes, not
 /// a switch on top of one, so naming an approval mode leaves plan mode unless
@@ -649,6 +714,12 @@ pub fn resolve(
     let effort = resolve_effort(
         harness,
         input.reasoning_effort.as_deref(),
+        model.as_deref().unwrap_or(current_model),
+        catalog,
+    )?;
+    let fast = resolve_fast(
+        harness,
+        input.fast_mode,
         model.as_deref().unwrap_or(current_model),
         catalog,
     )?;
@@ -691,6 +762,7 @@ pub fn resolve(
     Ok(Change {
         model,
         effort,
+        fast,
         mode,
     })
 }
@@ -742,7 +814,7 @@ mod tests {
             models(json!({ "efforts": ["low", "high"], "defaultEffort": "low", "default": true }));
         // Kept with the chat, what the driver said about each model included.
         assert_eq!(parse_stored(&to_stored(&codex)), codex);
-        let v = models_view(Harness::Codex, &codex, "big", "high", "default");
+        let v = models_view(Harness::Codex, &codex, "big", "high", "", "default");
         assert_eq!(v["selected"]["reasoningEffort"], "high");
         assert_eq!(
             v["models"],
@@ -785,7 +857,7 @@ mod tests {
 
         // A catalog stored before the drivers said: the current model's only.
         let old = models(Value::Null);
-        let v = models_view(C, &old, "big", "default", "default");
+        let v = models_view(C, &old, "big", "default", "", "default");
         assert_eq!(v["models"][0]["efforts"], json!(["low"]));
         assert_eq!(v["selected"].get("reasoningEffort"), None);
         assert_eq!(pick(C, &old, "big", None, "default").unwrap(), "default");
@@ -808,10 +880,58 @@ mod tests {
         assert_eq!(after("", "b"), None);
     }
 
+    #[test]
+    fn fast_mode_follows_the_model() {
+        let catalog = |meta: fn(bool) -> Value| {
+            parse_config_options(&json!({ "configOptions": [
+                { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "opus",
+                  "options": [{ "value": "opus", "name": "Opus", "_meta": meta(true) },
+                              { "value": "haiku", "name": "Haiku", "_meta": meta(false) }] },
+                { "id": "fast", "name": "Fast mode", "category": "model_config", "type": "select", "currentValue": "off",
+                  "options": [{ "value": "on", "name": "On" }, { "value": "off", "name": "Off" }] },
+            ] }))
+        };
+        let pick = |harness, catalog: &[ConfigOption], model: &str, on| {
+            let input = SettingsInput {
+                fast_mode: Some(on),
+                ..Default::default()
+            };
+            super::resolve(harness, &input, model, "", catalog)
+                .map(|c| c.fast)
+                .map_err(|e| e.code)
+        };
+        let on = Ok(Some("on".to_string()));
+        let refused = Err("FAST_MODE_NOT_OFFERED");
+
+        let said = catalog(|fast| json!({ "orc": { "fast": fast } }));
+        assert_eq!(pick(C, &said, "opus", true), on);
+        assert_eq!(pick(C, &said, "opus", false), Ok(Some("off".into())));
+        assert_eq!(pick(C, &said, "haiku", true), refused);
+        assert_eq!(pick(C, &said, "haiku", false), Ok(None));
+        assert_eq!(pick(Harness::Codex, &said, "opus", true), refused);
+        assert_eq!(pick(C, &[], "", true), on, "checked later");
+        assert_eq!(fast_after_model(&said, "haiku"), Some(String::new()));
+        assert_eq!(fast_after_model(&said, "opus"), None);
+
+        let v = models_view(C, &said, "opus", "", "on", "default");
+        assert_eq!(v["selected"]["fastMode"], true);
+        assert_eq!(v["models"][0]["fast"], true);
+        assert_eq!(v["models"][1]["fast"], false);
+        let v = models_view(C, &said, "opus", "", "off", "default");
+        assert_eq!(v["selected"].get("fastMode"), None);
+
+        // A catalog stored before the driver said: the current model's only.
+        let old = catalog(|_| Value::Null);
+        let v = models_view(C, &old, "opus", "", "", "default");
+        assert_eq!(v["models"][0]["fast"], true);
+        assert_eq!(v["models"][1].get("fast"), None);
+    }
+
     fn input(model: Option<&str>, approval: Option<&str>, plan: Option<bool>) -> SettingsInput {
         SettingsInput {
             model: model.map(str::to_string),
             reasoning_effort: None,
+            fast_mode: None,
             approval_mode: approval.map(str::to_string),
             plan_mode: plan,
         }
@@ -928,7 +1048,7 @@ mod tests {
     #[test]
     fn views() {
         let c = catalog();
-        let v = models_view(C, &c, "opus", "default", "plan");
+        let v = models_view(C, &c, "opus", "default", "", "plan");
         assert_eq!(
             v["models"][0],
             json!({ "id": "default", "displayName": "Default (recommended)", "default": true })
@@ -946,7 +1066,7 @@ mod tests {
         );
         assert_eq!(modes[2]["planMode"], true);
 
-        let empty = models_view(C, &[], "", "", "");
+        let empty = models_view(C, &[], "", "", "", "");
         assert_eq!(empty["models"], json!([]));
         assert_eq!(empty["selected"], json!({}));
         assert_eq!(empty["permissionModes"].as_array().unwrap().len(), 4);
@@ -1012,7 +1132,7 @@ mod tests {
         );
 
         // The picker uses our names and order, without `build`.
-        let v = models_view(O, &c, "", "", "orc-accept-edits");
+        let v = models_view(O, &c, "", "", "", "orc-accept-edits");
         let names: Vec<_> = v["permissionModes"]
             .as_array()
             .unwrap()
@@ -1032,7 +1152,7 @@ mod tests {
         assert_eq!(v["selected"], json!({ "approvalMode": "accept-edits" }));
         // Before OpenCode has reported: all five, auto included.
         assert_eq!(
-            models_view(O, &[], "", "", "")["permissionModes"]
+            models_view(O, &[], "", "", "", "")["permissionModes"]
                 .as_array()
                 .unwrap()
                 .len(),
@@ -1058,7 +1178,7 @@ mod tests {
     fn cursor_modes_are_ours() {
         let h = Harness::Cursor;
         let c = cursor_catalog("agent");
-        let names: Vec<_> = models_view(h, &c, "", "", "auto")["permissionModes"]
+        let names: Vec<_> = models_view(h, &c, "", "", "", "auto")["permissionModes"]
             .as_array()
             .unwrap()
             .iter()
@@ -1119,7 +1239,7 @@ mod tests {
             { "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "grok-4.7",
               "options": [{ "value": "grok-4.7", "name": "Grok 4.7" }] }
         ] }));
-        let v = models_view(h, &c, "grok-4.7", "", "auto");
+        let v = models_view(h, &c, "grok-4.7", "", "", "auto");
         assert_eq!(v["permissionModes"].as_array().unwrap().len(), 3);
         assert_eq!(
             v["selected"],
