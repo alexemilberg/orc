@@ -27,6 +27,7 @@ mod file_text;
 pub mod forge;
 pub mod fs_dirs;
 mod git;
+pub mod init;
 pub mod paths;
 pub mod plugins;
 pub mod preferences;

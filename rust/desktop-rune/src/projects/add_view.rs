@@ -4,7 +4,7 @@ use rune::{El, ScrollSpec, Tx, col, row};
 use rune_kit::Dialog;
 
 use super::add::{self, Add, Purpose, Step};
-use super::calls::{clone_status, join_path, repository_name};
+use super::calls::{clone_status, repository_name};
 use super::fields::{Input, Select, field_label, font, shell};
 use crate::app::App;
 use crate::icons;
@@ -32,8 +32,11 @@ pub fn dialog(app: &App, ui: &mut Ui) {
     let (title, body) = match a.step {
         Step::Source => ("Add project".to_owned(), source_step(app, ui, a, &place, &mut over)),
         Step::Clone => ("Clone a repository".to_owned(), clone_step(app, &ui.t, a, &place)),
+        Step::Create => ("Create a project".to_owned(), create_step(app, &ui.t, a, &place)),
+        Step::Initialize => (if a.plain.as_ref().is_some_and(|p| p.unborn) { "Create the first commit?" } else { "Create a Git repository here?" }.to_owned(), initialize_step(&ui.t, a)),
         Step::Folder(Purpose::Add) => (format!("Open a folder on {}", place.name), folder_step(&ui.t, a, Purpose::Add)),
-        Step::Folder(p) => ("Choose where to clone".to_owned(), folder_step(&ui.t, a, p)),
+        Step::Folder(p @ Purpose::Destination) => ("Choose where to clone".to_owned(), folder_step(&ui.t, a, p)),
+        Step::Folder(p @ Purpose::Location) => ("Choose where to create it".to_owned(), folder_step(&ui.t, a, p)),
     };
     let content = col().key(format!("step-{title}")).w_full().child(header(&ui.t, a, &title)).child(body);
     ui.dialog = true;
@@ -53,6 +56,9 @@ fn header(t: &Theme, a: &Add, title: &str) -> El {
     let back = match a.step {
         Step::Source => None,
         Step::Folder(Purpose::Destination) => Some(Step::Clone),
+        Step::Folder(Purpose::Location) => Some(Step::Create),
+        // Back to the server's folders where the folder was chosen there.
+        Step::Initialize if a.browser.listing.is_some() => Some(Step::Folder(Purpose::Add)),
         _ => Some(Step::Source),
     };
     if let Some(step) = back {
@@ -101,10 +107,10 @@ fn source_step(app: &App, ui: &Ui, a: &Add, place: &Place, over: &mut Vec<El>) -
     let from = tile(t, "add-clone", glyph(&icons::GIT_BRANCH, 16.0, t.muted), "Clone a repository", format!("From a Git URL, onto {}.", place.name), a.busy)
         .on_press(|app: &mut App, tx: &mut Tx| add::go(app, Step::Clone, tx));
     let mark = if a.busy { ui::spinner(t, 16.0, t.muted) } else { glyph(&icons::FOLDER_OPEN, 16.0, t.muted) };
-    let open = tile(t, "add-folder", mark, "Open a folder", format!("A repository already on {}.", place.name), a.busy).on_press(add::open_folder);
-    // Side by side, as from the web app's `sm` width.
-    let tiles = if ui.size.0 >= 640.0 { row() } else { col() };
-    out = out.child(tiles.w_full().gap(8.0).padding(16.0).children([from, open]));
+    let open = tile(t, "add-folder", mark, "Open a folder", format!("Already on {}, with Git or without.", place.name), a.busy).on_press(add::open_folder);
+    let create = tile(t, "add-create", glyph(&icons::FOLDER_PLUS, 16.0, t.muted), "Create a project", format!("A new folder and Git repository on {}.", place.name), a.busy)
+        .on_press(|app: &mut App, tx: &mut Tx| add::go(app, Step::Create, tx));
+    out = out.child(col().w_full().gap(8.0).padding(16.0).children([open, from, create]));
     if let Some(e) = &a.error {
         out = out.child(col().w_full().px(16.0).pb(16.0).child(ui::error_text(t, e)));
     }
@@ -116,7 +122,7 @@ fn tile(t: &Theme, key: &str, mark: El, title: &str, line: String, disabled: boo
         .key(key)
         .role("button")
         .label(format!("{title}. {line}"))
-        .grow(1.0)
+        .w_full()
         .gap(4.0)
         .padding(12.0)
         .radius(RADIUS)
@@ -131,10 +137,7 @@ fn tile(t: &Theme, key: &str, mark: El, title: &str, line: String, disabled: boo
 // ── Clone ──
 
 fn clone_step(app: &App, t: &Theme, a: &Add, place: &Place) -> El {
-    let default_parent = a.default_parent(app);
-    let typed = a.destination.text.trim();
-    let parent = if typed.is_empty() { default_parent.as_deref() } else { Some(typed) };
-    let target = repository_name(&a.url.text).zip(parent).map(|(name, parent)| join_path(parent, &name));
+    let target = repository_name(&a.url.text).and_then(|name| a.target(app, &name));
 
     let url = Input {
         key: "clone-url",
@@ -146,29 +149,7 @@ fn clone_step(app: &App, t: &Theme, a: &Add, place: &Place) -> El {
     }
     .build(t, &a.url, |app| app.projects.add.as_mut().map(|a| &mut a.url), |app, _| add::clone(app));
 
-    let placeholder = default_parent.as_deref().unwrap_or("The daemon's repos folder");
-    let field = rune_kit::TextInput::new(&a.destination)
-        .plain()
-        .label("Destination")
-        .placeholder(placeholder)
-        .text_style(font(true))
-        .height(30.0)
-        .width(None)
-        .leading_icon(&icons::FOLDER)
-        .disabled(a.busy)
-        .on_edit_opt(|app: &mut App| app.projects.add.as_mut().map(|a| &mut a.destination))
-        .on_submit(|app: &mut App, _| add::clone(app))
-        .build(&t.kit);
-    let choose = button("Choose", Variant::Ghost).disabled(a.busy).on_press(add::choose_destination).build(t).key("clone-choose").radius(0.0).px(16.0);
-    let destination = shell(t, a.destination.focused, false)
-        .key("clone-destination")
-        .h(32.0)
-        .pl(4.0)
-        .center_y()
-        .clip_rounded(RADIUS)
-        .child(col().grow(1.0).shrink().child(field))
-        .child(rune::el().w(1.0).h(32.0).fill(t.border))
-        .child(choose);
+    let destination = destination_field(app, t, a, "Destination", add::clone);
 
     let hint = match target {
         Some(target) => {
@@ -208,6 +189,104 @@ fn clone_step(app: &App, t: &Theme, a: &Add, place: &Place) -> El {
     let cancel = button("Cancel", Variant::Secondary).on_press(if a.busy { add::cancel_clone } else { add::close });
     let go = button(if a.busy { "Cloning…" } else { "Clone" }, Variant::Primary).disabled(a.busy || a.url.text.trim().is_empty()).on_press(add::clone);
     out.child(footer([cancel.build(t).key("clone-cancel"), go.build(t).key("clone-start")]))
+}
+
+/// Where a clone or a new project goes: typed, or chosen with the button at its end.
+fn destination_field(app: &App, t: &Theme, a: &Add, name: &'static str, submit: fn(&mut App)) -> El {
+    let default_parent = a.default_parent(app);
+    let placeholder = default_parent.as_deref().unwrap_or("The daemon's repos folder");
+    let field = rune_kit::TextInput::new(&a.destination)
+        .plain()
+        .label(name)
+        .placeholder(placeholder)
+        .text_style(font(true))
+        .height(30.0)
+        .width(None)
+        .leading_icon(&icons::FOLDER)
+        .disabled(a.busy)
+        .on_edit_opt(|app: &mut App| app.projects.add.as_mut().map(|a| &mut a.destination))
+        .on_submit(move |app: &mut App, _| submit(app))
+        .build(&t.kit);
+    let choose = button("Choose", Variant::Ghost).disabled(a.busy).on_press(add::choose_destination).build(t).key("clone-choose").radius(0.0).px(16.0);
+    shell(t, a.destination.focused, false)
+        .key("clone-destination")
+        .h(32.0)
+        .pl(4.0)
+        .center_y()
+        .clip_rounded(RADIUS)
+        .child(col().grow(1.0).shrink().child(field))
+        .child(rune::el().w(1.0).h(32.0).fill(t.border))
+        .child(choose)
+}
+
+// ── A new repository ──
+
+fn create_step(app: &App, t: &Theme, a: &Add, place: &Place) -> El {
+    let name = Input { key: "project-name", label: "Name", placeholder: "my-project", mono: false, invalid: a.error.is_some(), disabled: a.busy }.build(
+        t,
+        &a.name,
+        |app| app.projects.add.as_mut().map(|a| &mut a.name),
+        |app, _| add::create(app),
+    );
+    let typed = a.name.text.trim();
+    let hint = match a.target(app, typed).filter(|_| !typed.is_empty()) {
+        Some(target) if place.remote => format!("Creates {target} on {}.", place.name),
+        Some(target) => format!("Creates {target}."),
+        None => "A new folder with this name is made here.".into(),
+    };
+    let mut fields = col()
+        .w_full()
+        .px(16.0)
+        .pt(16.0)
+        .pb(4.0)
+        .gap(16.0)
+        .child(col().w_full().gap(8.0).child(field_label(t, "Name", 600.0)).child(name))
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(field_label(t, "Location", 600.0))
+                .child(destination_field(app, t, a, "Location", add::create))
+                .child(label(hint, LABEL, t.muted).key("create-hint").wrap_anywhere()),
+        );
+    if let Some(e) = &a.error {
+        fields = fields.child(ui::error_text(t, e).key("create-error"));
+    }
+    let cancel = button("Cancel", Variant::Secondary).disabled(a.busy).on_press(add::close).build(t).key("create-cancel");
+    let go = button(if a.busy { "Creating…" } else { "Create project" }, Variant::Primary).disabled(a.busy || typed.is_empty()).on_press(add::create);
+    col().w_full().child(fields).child(footer([cancel, go.build(t).key("create-start")]))
+}
+
+fn initialize_step(t: &Theme, a: &Add) -> El {
+    let Some(plain) = &a.plain else { return col() };
+    let what = if plain.unborn {
+        "This repository has no commits yet, and chats start from one. Its files go into a first commit, except what .gitignore leaves out."
+    } else {
+        "This folder is not a Git repository yet. Its files go into a first commit, except what .gitignore leaves out."
+    };
+    let mut body = col()
+        .w_full()
+        .px(16.0)
+        .pt(16.0)
+        .pb(4.0)
+        .gap(12.0)
+        .child(label(&plain.path, CONTROL.mono(), t.text).key("initialize-path").wrap_anywhere())
+        .child(label(what, CONTROL, t.muted).wrap().w_full());
+    if let Some(outer) = &plain.inside {
+        let note = format!("It is inside the repository {outer}. To work on that one, open its folder instead.");
+        body = body.child(label(note, CONTROL, t.text).key("initialize-inside").wrap_anywhere().w_full());
+    }
+    if let Some(e) = &a.error {
+        body = body.child(ui::error_text(t, e).key("initialize-error"));
+    }
+    let name = match (a.busy, plain.unborn) {
+        (true, _) => "Creating…",
+        (_, true) => "Create first commit",
+        _ => "Create repository",
+    };
+    let cancel = button("Cancel", Variant::Secondary).disabled(a.busy).on_press(add::close).build(t).key("initialize-cancel");
+    let go = button(name, Variant::Primary).disabled(a.busy).on_press(add::initialize).build(t).key("initialize-start");
+    col().w_full().child(body).child(footer([cancel, go]))
 }
 
 // ── A server's folders ──
@@ -268,7 +347,7 @@ fn folder_step(t: &Theme, a: &Add, purpose: Purpose) -> El {
     let done = match purpose {
         _ if a.busy => "Adding…",
         Purpose::Add => "Add this folder",
-        Purpose::Destination => "Use this folder",
+        Purpose::Destination | Purpose::Location => "Use this folder",
     };
     let cancel = button("Cancel", Variant::Secondary).on_press(add::close).build(t).key("folder-cancel");
     let choose = button(done, Variant::Primary).disabled(b.listing.is_none() || b.loading || a.busy).on_press(add::use_folder).build(t).key("folder-use");

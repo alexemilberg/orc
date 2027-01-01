@@ -2,7 +2,8 @@
 //!
 //! Ported from the Go daemon (`backend/internal/service/project`): same JSON
 //! shapes, error codes and rules for ids, display names, session prefixes and
-//! duplicate paths; cloning is in [`crate::clone`]. Not yet supported:
+//! duplicate paths; cloning is in [`crate::clone`], making a folder a
+//! repository in [`crate::init`]. Not yet supported:
 //! workspace projects, the Go daemon's per-project config. Our own settings
 //! are in [`crate::preferences`].
 
@@ -242,12 +243,19 @@ impl Projects {
             git::output(&path, &["rev-parse", "--verify", "HEAD"]),
             git::output(&path, &["remote", "get-url", "origin"]),
         );
-        let is_repo_root = top_level.is_some_and(|top| same_folder(Path::new(&top), &path));
+        let is_repo_root = top_level
+            .as_ref()
+            .is_some_and(|top| same_folder(Path::new(top), &path));
         if !is_repo_root {
-            return Err(ApiError::bad_request(
+            let error = ApiError::bad_request(
                 "NOT_A_GIT_REPO",
                 "orc needs a Git repository with an initial commit before it can create agent workspaces.",
-            ));
+            );
+            return Err(match top_level {
+                // Rust-only: the repository this folder is a part of.
+                Some(top) => error.with_details(json!({ "insideRepository": top })),
+                None => error,
+            });
         }
         if head.is_none() {
             return Err(ApiError::bad_request(
@@ -464,7 +472,7 @@ pub fn is_dir(path: &Path) -> bool {
 
 /// Same folder: the same path, or two paths that resolve to the same place
 /// (symlinks, case on case-insensitive file systems, `C:/x` vs `C:\x`).
-fn same_folder(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_folder(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
     }
