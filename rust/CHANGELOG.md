@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.50.0](https://github.com/alexemilberg/orc/compare/orc-v0.49.2...orc-v0.50.0) (2027-01-01)
+
+
+### Features
+
+* **desktop-rune:** add a trial Rune desktop app, released beside orc ([cb794af](https://github.com/alexemilberg/orc/commit/cb794af08a8565e9ecd249463081781df5c11f7b))
+* **desktop-rune:** release the Rune app beside orc, with its own updates ([f0f6ef3](https://github.com/alexemilberg/orc/commit/f0f6ef3c13d59fd78d865488efa89aec30ba6ce0))
+
 ## [0.49.2](https://github.com/alexemilberg/orc/compare/orc-v0.49.1...orc-v0.49.2) (2026-12-30)
 
 
