@@ -148,7 +148,7 @@ fn waiting(app: &App, t: &Theme, card: Card) -> El {
 /// An open chat: press it to open the chat; Done marks it done.
 fn open_chat(app: &App, t: &Theme, card: Card, s: &SessionView) -> El {
     let (title, id) = (card.title(), s.id.clone());
-    let help = "Done (ends the chat and removes the worktree in 12 hours)";
+    let help = "Done (ends the chat and removes the worktree later)";
     Frame {
         label: format!("Open chat: {title}"),
         place: card_place(app, t, card),

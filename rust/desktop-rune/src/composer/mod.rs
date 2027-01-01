@@ -27,11 +27,11 @@ use crate::bots;
 
 #[allow(unused_imports, reason = "for Settings, the board, bots, schedules and the transcript")]
 pub use self::{
-    choices::{HARNESSES, harness_name, plain_chat_name},
+    choices::{DEFAULT_HARNESS, HARNESSES, effort_label, harness_name, model_row_label, plain_chat_name, resolves_to},
     dialog::{NewChat, open_new_chat},
     marks::agent_mark,
     message::{Message, message_box},
-    new_chat::{new_chat, start_chat},
+    new_chat::{new_chat, plain_choice, start_chat},
     pickers::{effort_picker, plain_model_picker},
     plain::{plain_daemon, plain_home, set_plain_daemon},
 };
@@ -265,6 +265,12 @@ fn load_skills(app: &mut App, source: &Source) {
 
 fn models_of(app: &App, source: &Source) -> Option<Rc<ModelsResponse>> {
     app.composer.catalogs.get(source)?.data.clone()
+}
+
+/// What an agent last offered on a computer, and whether the answer is in.
+pub fn agent_offers(app: &App, daemon: &str, agent: &str) -> (Option<Rc<ModelsResponse>>, bool) {
+    let c = app.composer.catalogs.get(&Source::Agent { daemon: daemon.to_owned(), agent: agent.to_owned() });
+    (c.and_then(|c| c.data.clone()), c.is_some_and(|c| c.settled))
 }
 
 // ── Boxes ──

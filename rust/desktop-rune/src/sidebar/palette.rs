@@ -168,7 +168,7 @@ fn this_chat(s: &SessionView, now: i64) -> Vec<Entry> {
         all.push(undo.always().hint(format!("Ends {}", chats::ends_label(at, now))));
     } else if !s.is_terminated {
         let done = |app: &mut App, id: &str, tx: &mut Tx| actions::set_done(app, id, true, tx);
-        all.push(entry("chat:done", "Mark chat as done", &["end", "finish", "complete"], &icons::CIRCLE_CHECK, done).always().hint("Ends in 12 h"));
+        all.push(entry("chat:done", "Mark chat as done", &["end", "finish", "complete"], &icons::CIRCLE_CHECK, done).always().hint("Ends later"));
         all.push(if chats::is_set(&s.done_at) {
             entry("chat:unarchive", "Unarchive chat", &["reopen", "restore"], &icons::ARCHIVE_RESTORE, |app, id, tx| actions::set_archived(app, id, false, tx)).always()
         } else {

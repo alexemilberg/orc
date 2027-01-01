@@ -30,7 +30,7 @@ pub struct Ask {
     error: Option<String>,
 }
 
-/// Marks a chat done at once, or takes that back. Nothing stops yet: the daemon ends the chat 12 hours later.
+/// Marks a chat done at once, or takes that back. Nothing stops yet: the daemon ends the chat after the time set in Settings → Chats.
 pub fn set_done(app: &mut App, chat: &str, done: bool, _: &mut Tx) {
     let (id, own) = (chat.to_owned(), chat.to_owned());
     app.spawn(
@@ -59,7 +59,7 @@ pub fn set_archived(app: &mut App, chat: &str, archived: bool, tx: &mut Tx) {
     );
 }
 
-/// Asks whether to end a chat now rather than when its 12 hours are over.
+/// Asks whether to end a chat now rather than when its time is up.
 pub fn end_now(app: &mut App, chat: &str, tx: &mut Tx) {
     ask(app, Kind::End, chat, tx);
 }

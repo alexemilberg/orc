@@ -9,7 +9,7 @@ use super::new_chat::{self, Start, To};
 use super::{Draft, attachments, focus_box, load_models, slash};
 use crate::app::{App, Mode};
 use crate::icons;
-use crate::settings::controls::over;
+use crate::settings::{SendKey, controls::over};
 use crate::sidebar::command_list::{CommandList, Item, Typed};
 use crate::theme::{CAPTION, RADIUS_PANEL, RADIUS_SM, Theme, weight};
 use crate::ui::{Ui, glyph, hairline, label};
@@ -241,6 +241,7 @@ fn write(app: &App, cx: &mut Cx<App>, ui: &mut Ui, p: &ProjectSummary) -> El {
     }
     // The field has no ring of its own here, only while files are dragged over it.
     let field = editor::frame(app, ui, KEY, x.closed, field).focus_within_ring(0.0, 0.0, Color::TRANSPARENT);
+    let send = SendKey::of(&app.prefs);
     let line = |e: El| row().w_full().px(16.0).pb(8.0).child(e);
     col()
         .w_full()
@@ -250,7 +251,7 @@ fn write(app: &App, cx: &mut Cx<App>, ui: &mut Ui, p: &ProjectSummary) -> El {
         .child(x.controls.h(40.0).px(6.0))
         .children(editor::error(app, ui, KEY).map(line))
         .children(x.skip_note.map(|n| line(editor::note(ui, &n))))
-        .child(footer(&t, "Enter to start · Shift+Enter for a new line · Esc to close", Some("Each chat works on its own branch")))
+        .child(footer(&t, &format!("{} to start · {} for a new line · Esc to close", send.label(), send.new_line()), Some("Each chat works on its own branch")))
 }
 
 #[cfg(test)]

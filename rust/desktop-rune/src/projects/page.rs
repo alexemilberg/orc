@@ -5,6 +5,7 @@ use rune::{Cx, El, Tx, col, row};
 use crate::app::{App, Page};
 use crate::composer;
 use crate::icons;
+use crate::settings;
 use crate::sidebar;
 use crate::theme::{BODY, CAPTION, CONTROL, HEADING, LABEL, RADIUS, SUBTITLE, Theme, weight};
 use crate::ui::{self, Modal, Size, Ui, Variant, button, glyph, label};
@@ -66,8 +67,10 @@ pub fn page(app: &App, cx: &mut Cx<App>, ui: &mut Ui, id: &str) -> El {
         .on_press(move |app: &mut App| app.projects.removing = Some(Removing { id: own.clone(), name: name.clone(), busy: false, error: None }))
         .build(&ui.t)
         .key("remove-project");
+    let own = id.to_owned();
+    let set = ui::icon_button(&icons::SETTINGS, "Project settings").on_press(move |app: &mut App, tx: &mut Tx| settings::open_project(app, &own, tx)).build(&ui.t).key("project-settings");
     let body = vec![details(app, &ui.t, summary, missing), chats(app, cx, ui, id, missing)];
-    ui::page(app, ui, &summary.name, vec![remove], body)
+    ui::page(app, ui, &summary.name, vec![set, remove], body)
 }
 
 fn details(app: &App, t: &Theme, summary: &ProjectSummary, missing: bool) -> El {
@@ -93,18 +96,17 @@ fn details(app: &App, t: &Theme, summary: &ProjectSummary, missing: bool) -> El 
         Some(p) if p.default_branch == "auto" => quiet(t, "Default branch", "Detected when a session starts"),
         Some(p) => ui::detail(t, "Default branch", &p.default_branch, true),
     };
-    let agent = match project.map(|p| p.agent.as_str()) {
-        None => "…",
-        Some("claude-code") => "Claude Code",
-        Some(other) => other,
-    };
-    out = out.child(col().w_full().gap(8.0).children([
-        ui::detail(t, "Folder", &summary.path, true),
-        repository,
-        branch,
-        ui::detail(t, "Session prefix", &summary.session_prefix, true),
-        ui::detail(t, "Agent", agent, false),
-    ]));
+    let base = project.and_then(|p| p.settings.as_ref()).map(|s| s.base_branch.as_str()).filter(|b| !b.is_empty());
+    let agent = Some(summary.default_agent.as_str()).filter(|a| !a.is_empty());
+    out = out.child(
+        col()
+            .w_full()
+            .gap(8.0)
+            .children([ui::detail(t, "Folder", &summary.path, true), repository, branch])
+            .children(base.map(|b| ui::detail(t, "Chats start from", b, true)))
+            .child(ui::detail(t, "Session prefix", &summary.session_prefix, true))
+            .children(agent.map(|a| ui::detail(t, "Agent", composer::harness_name(a), false))),
+    );
     match &app.projects.load_error {
         Some(e) => out.child(ui::error_text(t, e)),
         None => out,
