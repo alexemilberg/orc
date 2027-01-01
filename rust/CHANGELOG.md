@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.54.0](https://github.com/alexemilberg/orc/compare/orc-v0.53.2...orc-v0.54.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **desktop:** The Electron app is gone, and with it the Linux AppImage. The desktop app is orc-rune, for Windows; settings, board ideas and saved server tokens are not carried over to it.
+
+### Features
+
+* **desktop:** remove the Electron app, Rune is the desktop app ([046caa2](https://github.com/alexemilberg/orc/commit/046caa2dfbeab6438eb19a2a145c8f354791aa95))
+
 ## [0.53.2](https://github.com/alexemilberg/orc/compare/orc-v0.53.1...orc-v0.53.2) (2027-01-01)
 
 
