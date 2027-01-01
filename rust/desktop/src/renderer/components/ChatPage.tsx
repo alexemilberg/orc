@@ -13,6 +13,7 @@ import {
 import {
 	ArrowUp,
 	Ban,
+	Bot,
 	Brain,
 	Check,
 	ChevronRight,
@@ -52,10 +53,11 @@ import { unsentText } from "../lib/attachments";
 import { worktreeOutcome } from "../lib/workspace";
 import { isPlainChat } from "../lib/app-mode";
 import { panelShortcut, shortcutLabel } from "../lib/shortcuts";
-import { CHAT_TAB, NO_TABS, closeTab, fileName, openCommit, openDiff, openFile, scopeLabel, selectTab, type ChatTabs, type CommitTab, type DiffTab, type FileTab } from "../lib/chat-tabs";
+import { CHAT_TAB, NO_TABS, closeTab, fileName, openAgent, openCommit, openDiff, openFile, scopeLabel, selectTab, type AgentTab, type ChatTabs, type CommitTab, type DiffTab, type FileTab } from "../lib/chat-tabs";
 import type { FileRef } from "../lib/file-ref";
 import { displayPath } from "../lib/inspector";
 import { shortSha } from "../lib/workspace-git";
+import { AgentView } from "./AgentView";
 import { CommitPanel } from "./CommitDiffView";
 import { FileDiffView } from "./FileDiffView";
 import { FilePanel } from "./FileView";
@@ -136,7 +138,7 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 	const [tabs, setTabs] = useChatTabs(session.id);
 	const activeTab = tabs.tabs.find((t) => t.key === tabs.active);
 	// The file the rail's tree marks: the one on show, else the one in the file tab.
-	const shownTab = activeTab && !("commit" in activeTab) ? activeTab : tabs.tabs.find((t) => "file" in t);
+	const shownTab = activeTab && !("commit" in activeTab) && !("agent" in activeTab) ? activeTab : tabs.tabs.find((t) => "file" in t);
 	const currentFile = shownTab && ("file" in shownTab ? shownTab.file.display : shownTab.display);
 	// Diff tabs load again when the chat's edits change.
 	const editsKey = useMemo(
@@ -222,6 +224,7 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 									onSelect: () => setTabs((s) => selectTab(s, tab.key)),
 									onClose: () => setTabs((s) => closeTab(s, tab.key)),
 								};
+								if ("agent" in tab) return <AgentTabButton key={tab.key} tab={tab} {...button} />;
 								if ("commit" in tab) return <CommitTabButton key={tab.key} tab={tab} {...button} />;
 								if ("file" in tab) return <FileTabButton key={tab.key} tab={tab} {...button} />;
 								return <DiffTabButton key={tab.key} tab={tab} {...button} />;
@@ -301,7 +304,14 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 					</div>
 					{tabs.tabs.map((tab) => ("commit" in tab ? <CommitPanel key={`${session.id} ${tab.key}`} sessionId={session.id} tab={tab} active={tab === activeTab} /> : null))}
 					{tabs.tabs.map((tab) => ("file" in tab ? <FilePanel key={`${session.id} ${tab.key}`} sessionId={session.id} file={tab.file} active={tab === activeTab} refreshKey={gitKey} onSaved={() => setSaves((n) => n + 1)} onOpenFile={viewFile} /> : null))}
-					{activeTab && !("commit" in activeTab) && !("file" in activeTab) ? (
+					{activeTab && "agent" in activeTab ? (
+						<div role="tabpanel" aria-label={`Sub-agent, ${activeTab.agent.title}`} className="absolute inset-0 z-10 flex flex-col bg-background">
+							<OpenFile.Provider value={viewFile}>
+								<AgentView key={`${session.id} ${activeTab.key}`} id={activeTab.agent.id} sessionId={session.id} conversation={conversation} agentName={agentName} root={root} onOpenDiff={(path) => openFileDiff(path)} />
+							</OpenFile.Provider>
+						</div>
+					) : null}
+					{activeTab && !("agent" in activeTab) && !("commit" in activeTab) && !("file" in activeTab) ? (
 						<div role="tabpanel" aria-label={`${activeTab.display}, ${scopeLabel(activeTab)}`} className="absolute inset-0 z-10 flex flex-col bg-background">
 							<FileDiffView key={activeTab.key} sessionId={session.id} tab={activeTab} refreshKey={activeTab.uncommitted ? gitKey : editsKey} onViewFile={() => viewFile({ path: activeTab.path })} />
 						</div>
@@ -327,6 +337,8 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 					onOpenUncommitted={openUncommitted}
 					onOpenCommit={(commit) => setTabs((s) => openCommit(s, commit))}
 					onViewFile={(path) => viewFile({ path })}
+					onOpenAgent={(agent) => setTabs((s) => openAgent(s, agent))}
+					currentAgent={activeTab && "agent" in activeTab ? activeTab.agent.id : undefined}
 					currentFile={currentFile}
 					gitKey={gitKey}
 					onClose={() => rail.setOpen(false)}
@@ -458,6 +470,17 @@ function FileTabButton({ tab, active, onSelect, onClose }: { tab: FileTab; activ
 			<FileText aria-hidden size={14} className="shrink-0" />
 			<span className="shrink-0 text-label">File</span>
 			<span className="min-w-0 truncate font-mono text-caption text-muted-foreground">{fileName(display)}</span>
+		</Tab>
+	);
+}
+
+function AgentTabButton({ tab, active, onSelect, onClose }: { tab: AgentTab; active: boolean; onSelect: () => void; onClose: () => void }) {
+	const { title } = tab.agent;
+	return (
+		<Tab active={active} onSelect={onSelect} onClose={onClose} closeLabel="Close sub-agent" title={`Sub-agent · ${title}`} className="max-w-60">
+			<Bot aria-hidden size={14} className="shrink-0" />
+			<span className="shrink-0 text-label">Agent</span>
+			<span className="min-w-0 truncate text-caption text-muted-foreground">{title}</span>
 		</Tab>
 	);
 }

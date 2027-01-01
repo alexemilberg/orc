@@ -1,7 +1,7 @@
 /**
  * The tabs of a chat's center column: the conversation, always first, then one
- * tab for file diffs, one for files and one for commits, each showing what was
- * last clicked.
+ * tab for file diffs, one for files, one for commits and one for sub-agents,
+ * each showing what was last clicked.
  * Pure, so the rules are testable; `ChatPage` keeps one state per chat.
  */
 
@@ -34,7 +34,14 @@ export interface FileTab {
 	file: { path: string; display: string; line?: number };
 }
 
-export type ChatTab = DiffTab | CommitTab | FileTab;
+/** One sub-agent's conversation. */
+export interface AgentTab {
+	key: string;
+	/** `id` is the activity of the call that started it. */
+	agent: { id: string; title: string };
+}
+
+export type ChatTab = DiffTab | CommitTab | FileTab | AgentTab;
 
 export interface ChatTabs {
 	tabs: ChatTab[];
@@ -48,11 +55,11 @@ export function diffTabKey(display: string, turnId?: string, uncommitted = false
 	return `${uncommitted ? "git" : (turnId ?? "*")}\u0000${display}`;
 }
 
-function tabKind(tab: ChatTab): "commit" | "file" | "diff" {
-	return "commit" in tab ? "commit" : "file" in tab ? "file" : "diff";
+function tabKind(tab: ChatTab): "agent" | "commit" | "file" | "diff" {
+	return "agent" in tab ? "agent" : "commit" in tab ? "commit" : "file" in tab ? "file" : "diff";
 }
 
-/** Shows a tab in place of the open one of its kind (file diff, file or commit), or at the end. */
+/** Shows a tab in place of the open one of its kind (file diff, file, commit or sub-agent), or at the end. */
 function showTab(state: ChatTabs, tab: ChatTab): ChatTabs {
 	const at = state.tabs.findIndex((t) => tabKind(t) === tabKind(tab));
 	return { tabs: at < 0 ? [...state.tabs, tab] : state.tabs.map((t, i) => (i === at ? tab : t)), active: tab.key };
@@ -71,6 +78,11 @@ export function openFile(state: ChatTabs, file: FileTab["file"]): ChatTabs {
 /** Shows a commit's diff in the one commit tab, in place of the commit it had. */
 export function openCommit(state: ChatTabs, { sha, subject }: CommitTab["commit"]): ChatTabs {
 	return showTab(state, { key: `commit\u0000${sha}`, commit: { sha, subject } });
+}
+
+/** Shows a sub-agent in the one sub-agent tab, in place of the one it had. */
+export function openAgent(state: ChatTabs, { id, title }: AgentTab["agent"]): ChatTabs {
+	return showTab(state, { key: `agent\u0000${id}`, agent: { id, title } });
 }
 
 /** Closes a tab. Closing the selected one selects its left neighbour (the chat for the first). */

@@ -1,5 +1,6 @@
 import type { ConversationActivity, ConversationSnapshot, ConversationTurn, DiffFile, SessionView } from "../../shared/bridge";
 import { endsAtLabel } from "./ended-chats";
+import { isLateStep } from "./sub-agents";
 
 /**
  * What the chat's right rail shows, worked out from the conversation snapshot
@@ -226,7 +227,7 @@ export function activityFeed(conversation: ConversationSnapshot | null, limit = 
 		if (!TOOL_KINDS.has(a.activityKind) && a.activityKind !== "approval") continue;
 		events.push({
 			key: a.id,
-			activityId: a.id,
+			activityId: isLateStep(a) ? undefined : a.id,
 			kind: a.activityKind as FeedEvent["kind"],
 			label: a.activityKind === "approval" ? approvalLabel(a) : a.summary,
 			tone: activityTone(a),

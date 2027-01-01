@@ -167,6 +167,12 @@ export function createPreviewChats(emit: Emit) {
 		const t3 = turn("running");
 		conv.turns.push(t3);
 		conv.messages.push(msg(t3.id, "user", "Yes, add the test."));
+		conv.activities.push(act(t3.id, "reasoning", "completed", "Review the parser's error paths", { toolCallId: "agent-1", rawInput: { prompt: "Read src/parser and list every error path that loses its context. Do not change anything." }, agent: { type: "Explore", model: "claude-haiku-5-5", background: true, state: "completed", endedAt: new Date(Date.now() + 48_000).toISOString(), report: "Two paths lose their context:\n\n- `tokens.rs` drops the line number\n- `empty.rs` returns a bare error" } }));
+		conv.activities.push(act(t3.id, "command", "completed", "rg -n \"Err\\(\" src/parser", { parentToolCallId: "agent-1", text: "src/parser/tokens.rs:31\nsrc/parser/empty.rs:9" }));
+		conv.activities.push({ ...act(t3.id, "agent_message", "completed", "Message", { parentToolCallId: "agent-1", text: "Two files build errors. I'll read the first." }), turnId: undefined });
+		conv.activities.push(act(t3.id, "mcp_tool", "completed", "Read src/parser/tokens.rs", { parentToolCallId: "agent-1" }));
+		conv.activities.push(act(t3.id, "reasoning", "completed", "Run the parser tests on every feature set", { toolCallId: "agent-2", rawInput: { prompt: "Run the parser tests with each feature set." }, agent: { type: "general-purpose", background: true, state: "running" } }));
+		conv.activities.push(act(t3.id, "command", "running", "cargo test -p parser --features fuzz", { parentToolCallId: "agent-2" }));
 		conv.activities.push(act(t3.id, "approval", "pending", "Edit src/lib.rs", { options: [
 			{ id: "allow", name: "Allow", kind: "allow_once" },
 			{ id: "always", name: "Always allow", kind: "allow_always" },

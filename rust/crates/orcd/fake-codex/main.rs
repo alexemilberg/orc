@@ -11,6 +11,8 @@
 //!   calls one of the thread's own tools; `plugin <server> <tool> <arguments>`:
 //!   a tool of that server, reported as Codex does before it asks;
 //! - `settings`: says which sandbox, approvals, model and so on it runs with;
+//! - `delegate`: starts a sub-agent, which runs a command in a thread of its
+//!   own and ends after the turn;
 //! - `wait`: runs until interrupted; `fail`: fails; `crash`: exits;
 //! - in plan mode anything else proposes a plan;
 //! - anything else is echoed.
@@ -24,6 +26,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 const THREAD: &str = "01a2b9de-7126-7f51-9ee8-b56965871b6c";
+/// The sub-agent's.
+const HELPER: &str = "01a2b9de-7126-7f51-9ee8-b56965871b6d";
 
 struct Fake {
     lines: std::io::Lines<std::io::StdinLock<'static>>,
@@ -42,6 +46,13 @@ fn send(message: Value) {
     out.flush().unwrap();
 }
 
+fn helper_command(status: &str) -> Value {
+    json!({
+        "type": "commandExecution", "id": "helper-cmd", "command": "cargo test", "cwd": "/repo",
+        "commandActions": [], "status": status,
+    })
+}
+
 impl Fake {
     fn read(&mut self) -> Option<Value> {
         let line = self.lines.next()?.ok()?;
@@ -56,6 +67,25 @@ impl Fake {
         params["threadId"] = json!(THREAD);
         params["turnId"] = json!(self.turn());
         send(json!({ "method": method, "params": params }));
+    }
+
+    /// What the sub-agent does after the turn that started it.
+    fn helper_ends(&self) {
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let send = |method: &str, mut params: Value| {
+            params["threadId"] = json!(HELPER);
+            send(json!({ "method": method, "params": params }));
+        };
+        let said = json!({ "type": "agentMessage", "id": "helper-said", "text": "Tests pass." });
+        send(
+            "item/completed",
+            json!({ "item": helper_command("completed") }),
+        );
+        send("item/completed", json!({ "item": said }));
+        send(
+            "turn/completed",
+            json!({ "turn": { "id": "helper", "status": "completed" } }),
+        );
     }
 
     fn turn(&self) -> String {
@@ -233,6 +263,9 @@ impl Fake {
             Value::Null
         };
         self.finish(status, error);
+        if params["input"][0]["text"] == "delegate" {
+            self.helper_ends();
+        }
     }
 
     fn turn_for(&mut self, params: &Value) -> &'static str {
@@ -286,6 +319,22 @@ impl Fake {
                     _ => self.item("completed", command("completed", json!("built\n"))),
                 }
                 self.say(&format!("decision: {decision}"));
+            }
+            "delegate" => {
+                let thread = json!({ "id": HELPER, "parentThreadId": THREAD, "agentNickname": "Atlas", "agentRole": "worker" });
+                send(json!({ "method": "thread/started", "params": { "thread": thread } }));
+                send(json!({ "method": "item/started", "params": {
+                    "threadId": HELPER, "turnId": "helper", "item": helper_command("inProgress"),
+                } }));
+                self.item(
+                    "completed",
+                    json!({
+                        "type": "collabAgentToolCall", "id": "spawn", "tool": "spawnAgent", "status": "completed",
+                        "senderThreadId": THREAD, "receiverThreadIds": [HELPER], "prompt": "Run the tests",
+                        "model": "fake-small", "agentsStates": { HELPER: { "status": "running" } },
+                    }),
+                );
+                self.say("An agent is on it.");
             }
             "edit" => {
                 let change = |status: &str| {

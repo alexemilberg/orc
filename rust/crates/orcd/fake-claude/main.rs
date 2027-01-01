@@ -33,6 +33,8 @@
 //! - contains "tasks": a task list (TaskCreate, TaskUpdate);
 //! - contains "background": starts a background shell (task events, its
 //!   output file in the temp directory); `stop_task` stops it;
+//! - contains "delegate": starts a sub-agent in the background, which takes a
+//!   second step and reports after the turn is over;
 //! - contains "compact": compacts the conversation (status, boundary);
 //! - contains "notice": first a cycle of Claude Code's own (a result from a
 //!   task notification), then the answer;
@@ -45,7 +47,7 @@
 //! Scenario lines are emitted as they are, with `{{session}}`, `{{cwd}}`,
 //! `{{prompt}}`, `{{uuid}}` and `{{resumed}}` ("(resumed) " in a resumed
 //! session) filled in. Lines with `"fake"` are directives (`ask`, `ticks`,
-//! `exit`); a line with `"fake_if": "allow"` or `"deny"` is emitted only when
+//! `pause`, `exit`); a line with `"fake_if": "allow"` or `"deny"` is emitted only when
 //! the last permission answer was that.
 //!
 //! With `CLAUDE_CONFIG_DIR` set it keeps a transcript there as Claude Code
@@ -85,6 +87,7 @@ const SCENARIOS: &[(&str, &str)] = &[
     ("plan", include_str!("scenarios/plan.jsonl")),
     ("tasks", include_str!("scenarios/tasks.jsonl")),
     ("background", include_str!("scenarios/background.jsonl")),
+    ("delegate", include_str!("scenarios/delegate.jsonl")),
     ("compact", include_str!("scenarios/compact.jsonl")),
     ("notice", include_str!("scenarios/notice.jsonl")),
     ("noresult", include_str!("scenarios/noresult.jsonl")),
@@ -531,6 +534,10 @@ async fn run(
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
                 break;
+            }
+            Some("pause") => {
+                let ms = message["ms"].as_u64().unwrap_or(0);
+                tokio::time::sleep(Duration::from_millis(ms)).await;
             }
             Some("exit") => std::process::exit(3),
             Some("write") => {

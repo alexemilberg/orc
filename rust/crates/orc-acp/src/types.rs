@@ -65,6 +65,13 @@ pub enum SessionUpdate {
     AgentThoughtChunk {
         text: String,
     },
+    /// What a sub-agent said or thought (a message or thought chunk with
+    /// `_meta.orc.parent`, the call that runs it), whole.
+    SubAgentText {
+        parent: String,
+        thought: bool,
+        text: String,
+    },
     ToolCall(ToolCall),
     ToolCallUpdate(ToolCallUpdate),
     Plan {
@@ -100,6 +107,15 @@ impl SessionUpdate {
     pub fn from_wire(update: &Value) -> Self {
         let kind = update["sessionUpdate"].as_str().unwrap_or("");
         let text = || content_text(&update["content"]);
+        if let ("agent_message_chunk" | "agent_thought_chunk", Some(parent)) =
+            (kind, update["_meta"]["orc"]["parent"].as_str())
+        {
+            return Self::SubAgentText {
+                parent: parent.to_string(),
+                thought: kind == "agent_thought_chunk",
+                text: text(),
+            };
+        }
         match kind {
             "agent_message_chunk" => Self::AgentMessageChunk { text: text() },
             "agent_thought_chunk" => Self::AgentThoughtChunk { text: text() },
@@ -399,6 +415,10 @@ pub struct ToolCall {
     pub locations: Vec<String>,
     /// The file edits it reports (`diff` content blocks).
     pub diffs: Vec<FileDiff>,
+    /// What it says of the sub-agent it runs, see [`ToolCallUpdate::agent`].
+    pub agent: Option<Value>,
+    /// The call that runs the sub-agent this step belongs to.
+    pub parent: Option<String>,
 }
 
 /// One file edit a tool call reports: the file's text before and after.
@@ -435,6 +455,8 @@ impl ToolCall {
             raw_input: update.raw_input,
             locations: update.locations.unwrap_or_default(),
             diffs: update.diffs.unwrap_or_default(),
+            agent: update.agent,
+            parent: update.parent,
         }
     }
 }
@@ -452,6 +474,15 @@ pub struct ToolCallUpdate {
     /// The file edits in its content, when its content has any. Content
     /// without one leaves the edits already reported alone.
     pub diffs: Option<Vec<FileDiff>>,
+    /// For a call that runs a sub-agent, what our own drivers say of it
+    /// (`_meta.orc.agent`); absent fields are unchanged. `type`, `name` and
+    /// `model`; `background` when it works on after the call returned, and then
+    /// `state` (`running`, `completed`, `failed` or `stopped`); `report`, its
+    /// last words.
+    pub agent: Option<Value>,
+    /// The call that runs the sub-agent this step belongs to
+    /// (`_meta.orc.parent`).
+    pub parent: Option<String>,
 }
 
 impl ToolCallUpdate {
@@ -495,6 +526,27 @@ impl ToolCallUpdate {
                         .collect::<Vec<_>>()
                 })
                 .filter(|diffs| !diffs.is_empty()),
+            agent: Some(&v["_meta"]["orc"]["agent"])
+                .filter(|a| a.is_object())
+                .cloned(),
+            parent: v["_meta"]["orc"]["parent"].as_str().map(str::to_string),
+        }
+    }
+}
+
+impl From<ToolCall> for ToolCallUpdate {
+    fn from(call: ToolCall) -> Self {
+        Self {
+            tool_call_id: call.tool_call_id,
+            title: Some(call.title),
+            kind: call.kind,
+            status: call.status,
+            text: Some(call.text),
+            raw_input: call.raw_input,
+            locations: Some(call.locations),
+            diffs: Some(call.diffs).filter(|d| !d.is_empty()),
+            agent: call.agent,
+            parent: call.parent,
         }
     }
 }

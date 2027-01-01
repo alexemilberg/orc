@@ -155,8 +155,10 @@ fn insert(conn: &Connection, session: &str, id: &str, turn: &Turn) -> anyhow::Re
             SessionUpdate::AgentThoughtChunk { text } if !text.trim().is_empty() => {
                 step("reasoning", "Thinking", json!({ "text": text }), at)?;
             }
-            SessionUpdate::ToolCall(call) => insert_tool(conn, session, id, &call, at)?,
-            SessionUpdate::ToolCallUpdate(change) => update_tool(conn, session, id, &change, at)?,
+            SessionUpdate::ToolCall(call) => insert_tool(conn, session, Some(id), &call, at)?,
+            SessionUpdate::ToolCallUpdate(change) => {
+                update_tool(conn, session, Some(id), &change, at)?
+            }
             SessionUpdate::Plan { entries } => {
                 let entries: Vec<_> = entries
                     .iter()

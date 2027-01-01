@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Circle, CircleCheck, CircleDot, FilePen, FolderOpen, FolderTree, GitCompare, LayoutList, LoaderCircle, PanelRight, PanelRightClose, ShieldQuestion, SquareTerminal, Wrench, Flag } from "lucide-react";
+import { useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Activity, Circle, CircleCheck, CircleDot, FilePen, FolderOpen, FolderTree, GitCompare, LayoutList, LoaderCircle, PanelRight, PanelRightClose, ShieldQuestion, SquareTerminal, Wrench, Flag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ConversationSnapshot, GitCommit, SessionView } from "../../shared/bridge";
@@ -8,6 +8,8 @@ import { contextReading, formatTokens } from "../lib/composer-settings";
 import { buildInspector, feedTime, formatDuration, type ChangedFile, type ChatStatusTone, type FeedEvent, type FeedTone, type TurnSummary } from "../lib/inspector";
 import { INSPECTOR_MAX_WIDTH, INSPECTOR_MIN_WIDTH, type InspectorSection, type RailTab } from "../lib/inspector-prefs";
 import { shortcutLabel } from "../lib/shortcuts";
+import { subAgents, type SubAgent } from "../lib/sub-agents";
+import { ActivityPanel } from "./ActivityPanel";
 import { ChangeCounts, StatusMark } from "./ChangeMarks";
 import { ChangesPanel } from "./ChangesPanel";
 import { Empty, Section } from "./RailSection";
@@ -15,7 +17,7 @@ import { FilePath } from "./FilePath";
 import { FilesPanel } from "./FilesPanel";
 import { ShowAllFiles } from "./TurnFiles";
 import { peekOverlayClass, type PeekOverlay } from "./EdgePeek";
-import { isRemote } from "../hooks";
+import { isRemote, useNow } from "../hooks";
 import { LOCAL_DAEMON } from "../../shared/daemon-ids";
 
 /** Changed files the rail lists before "Show all"; the rest open in place. */
@@ -24,6 +26,7 @@ export const RAIL_FILES_SHOWN = 5;
 /** The rail's views, as the icon buttons at the left of its header. */
 const RAIL_TABS: { id: RailTab; label: string; icon: typeof Wrench }[] = [
 	{ id: "overview", label: "Overview", icon: LayoutList },
+	{ id: "activity", label: "Activity", icon: Activity },
 	{ id: "changes", label: "Changes", icon: GitCompare },
 	{ id: "files", label: "Files", icon: FolderTree },
 ];
@@ -32,7 +35,8 @@ const RAIL_TABS: { id: RailTab; label: string; icon: typeof Wrench }[] = [
  * The chat's right rail (after the main app's session inspector). Overview:
  * what the agent is doing, its plan, the files it changed, a feed of its tool
  * calls and permission requests, and where it works; clicking a feed row
- * scrolls the chat to that step. Changes: what git says (see ChangesPanel). Files:
+ * scrolls the chat to that step. Activity: the sub-agents it started (see
+ * ActivityPanel). Changes: what git says (see ChangesPanel). Files:
  * the worktree's files (see FilesPanel).
  */
 
@@ -72,6 +76,8 @@ export function ChatInspector({
 	onOpenUncommitted,
 	onOpenCommit,
 	onViewFile,
+	onOpenAgent,
+	currentAgent,
 	currentFile,
 	gitKey,
 	onClose,
@@ -101,6 +107,10 @@ export function ChatInspector({
 	onOpenCommit: (commit: GitCommit) => void;
 	/** A file of the Files view: open it across the chat. */
 	onViewFile: (path: string) => void;
+	/** A sub-agent of the Activity view: open its conversation in a tab. */
+	onOpenAgent: (agent: SubAgent) => void;
+	/** The sub-agent on show, marked in the Activity view. */
+	currentAgent?: string;
 	/** The file on show, marked in the Files view. */
 	currentFile?: string;
 	/** Changes when the agent may have changed the worktree: git is asked again. */
@@ -113,6 +123,7 @@ export function ChatInspector({
 	sections: Record<InspectorSection, boolean>;
 	onToggleSection: (section: InspectorSection) => void;
 }) {
+	const working = subAgents(conversation).filter((agent) => agent.state === "running").length;
 	return (
 		<aside
 			ref={peek?.ref}
@@ -124,11 +135,16 @@ export function ChatInspector({
 			<ResizeHandle width={width} onResize={onResize} onResizeEnd={onResizeEnd} />
 			<div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-2">
 				<div role="group" aria-label="Details views" className="flex items-center gap-1">
-					{RAIL_TABS.map(({ id, label, icon: Icon }) => (
-						<Button key={id} variant="quiet" size="icon-sm" aria-label={label} aria-pressed={tab === id} title={label} onClick={() => onSelectTab(id)}>
-							<Icon />
-						</Button>
-					))}
+					{RAIL_TABS.map(({ id, label: name, icon: Icon }) => {
+						const busy = id === "activity" && working > 0;
+						const label = busy ? `${name}, ${working} sub-agent${working === 1 ? "" : "s"} working` : name;
+						return (
+							<Button key={id} variant="quiet" size="icon-sm" aria-label={label} aria-pressed={tab === id} title={label} onClick={() => onSelectTab(id)} className="relative">
+								<Icon />
+								{busy ? <span aria-hidden className="absolute top-1 right-1 size-1.5 animate-pulse rounded-full bg-status-working motion-reduce:animate-none" /> : null}
+							</Button>
+						);
+					})}
 				</div>
 				{/* While peeking, the button keeps the rail open. */}
 				{peek ? (
@@ -147,6 +163,8 @@ export function ChatInspector({
 					<ChangesPanel key={session.id} session={session} active={!peek || peek.shown} refreshKey={gitKey} sections={sections} onToggleSection={onToggleSection} onOpenFile={onOpenUncommitted} onOpenCommit={onOpenCommit} />
 				) : tab === "files" ? (
 					<FilesPanel key={session.id} session={session} active={!peek || peek.shown} refreshKey={gitKey} current={currentFile} onOpenFile={onViewFile} />
+				) : tab === "activity" ? (
+					<ActivityPanel conversation={conversation} current={currentAgent} onOpen={onOpenAgent} />
 				) : (
 					<Overview session={session} conversation={conversation} sections={sections} onToggleSection={onToggleSection} onJump={onJump} onOpenFile={onOpenFile} />
 				)}
@@ -317,18 +335,6 @@ function TurnLine({ turn }: { turn: TurnSummary }) {
 		? `This turn: ${took ?? "running"}, ${tools}`
 		: `Last turn ${turn.state === "completed" ? "finished" : turn.state}${took ? ` in ${took}` : ""}, ${tools}`;
 	return <p className="m-0 text-label text-muted-foreground tabular-nums">{text}</p>;
-}
-
-/** The current time, ticking each second while `live`. */
-function useNow(live: boolean): number {
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (!live) return;
-		setNow(Date.now());
-		const timer = window.setInterval(() => setNow(Date.now()), 1000);
-		return () => window.clearInterval(timer);
-	}, [live]);
-	return now;
 }
 
 function FeedRow({ event, onJump }: { event: FeedEvent; onJump: (activityId: string) => void }) {

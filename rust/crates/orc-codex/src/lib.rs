@@ -20,6 +20,7 @@ pub mod bot;
 pub mod chat;
 pub mod convert;
 pub mod files;
+mod helpers;
 pub mod rpc;
 pub mod settings;
 

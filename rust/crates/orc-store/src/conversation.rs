@@ -505,6 +505,28 @@ pub fn close_open_activities(
     Ok(())
 }
 
+/// The session's agent process is gone, and its sub-agents with it: those
+/// still working in the background are `stopped`, and the steps they took
+/// outside a turn `cancelled`.
+pub fn stop_agents(conn: &Connection, session_id: &str, now: DateTime<Utc>) -> Result<()> {
+    let now = format_time(now);
+    conn.execute(
+        "UPDATE conversation_activities SET
+             detail_json = json_set(detail_json, '$.agent.state', 'stopped', '$.agent.endedAt', ?2),
+             revision = revision + 1, updated_at = ?2
+         WHERE session_id = ?1 AND json_extract(detail_json, '$.agent.state') = 'running'",
+        params![session_id, now],
+    )
+    .context("stop sub-agents")?;
+    conn.execute(
+        "UPDATE conversation_activities SET status = 'cancelled', revision = revision + 1, updated_at = ?2
+         WHERE session_id = ?1 AND turn_id IS NULL AND status = 'running'",
+        params![session_id, now],
+    )
+    .context("cancel sub-agents' steps")?;
+    Ok(())
+}
+
 // ── Reading ─────────────────────────────────────────────────────────────────
 
 pub fn load(conn: &Connection, session_id: &str) -> Result<Conversation> {

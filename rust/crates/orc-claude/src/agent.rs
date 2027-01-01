@@ -404,7 +404,11 @@ impl Session {
         tokio::spawn(self.clone().pump(generation, claude.clone(), events));
 
         let init = match claude
-            .request(json!({ "subtype": "initialize", "hooks": self.hooks() }))
+            .request(json!({
+                "subtype": "initialize", "hooks": self.hooks(),
+                // What sub-agents say and think, not only their tool calls.
+                "forwardSubagentText": true,
+            }))
             .await
         {
             Ok(init) => init,
@@ -706,6 +710,9 @@ impl Session {
                 Event::Exited { stderr } => {
                     let turn = {
                         let mut state = self.state();
+                        for update in state.converter.agents_gone() {
+                            self.conn.update(&self.id, update);
+                        }
                         if state.claude.as_ref().is_some_and(|(g, _)| *g == generation) {
                             state.claude = None;
                             state.turn.take()

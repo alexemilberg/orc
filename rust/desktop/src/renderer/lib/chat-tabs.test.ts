@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAT_TAB, NO_TABS, closeTab, diffTabKey, fileName, openCommit, openDiff, openFile, scopeLabel, selectTab } from "./chat-tabs";
+import { CHAT_TAB, NO_TABS, closeTab, diffTabKey, fileName, openAgent, openCommit, openDiff, openFile, scopeLabel, selectTab } from "./chat-tabs";
 
 const a = { path: "/w/src/a.rs", display: "src/a.rs", turnId: "t1", turnNumber: 1 };
 const b = { path: "src/b.rs", display: "src/b.rs" };
@@ -64,6 +64,13 @@ describe("chat tabs", () => {
 		expect(closeTab(closeTab(two, keyB), keyA)).toEqual({ tabs: [], active: CHAT_TAB });
 		// Closing another tab leaves the selection alone.
 		expect(closeTab(two, keyA).active).toBe(keyB);
+	});
+
+	it("shows the sub-agent last clicked in one tab", () => {
+		const one = openAgent(openDiff(NO_TABS, a), { id: "a1", title: "Look" });
+		const two = openAgent(one, { id: "a2", title: "Fix" });
+		expect(two.tabs).toHaveLength(2);
+		expect(two.tabs[1]).toEqual({ key: two.active, agent: { id: "a2", title: "Fix" } });
 	});
 
 	it("ignores unknown tabs", () => {
