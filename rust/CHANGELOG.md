@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.51.0](https://github.com/alexemilberg/orc/compare/orc-v0.50.0...orc-v0.51.0) (2027-01-01)
+
+
+### Features
+
+* add tabs on the message box for plan, files, PRs and running work ([57476bb](https://github.com/alexemilberg/orc/commit/57476bb95ba4045707eda31f4b6478aea112d0cc))
+* **daemon:** list a chat's background work with its conversation ([391272b](https://github.com/alexemilberg/orc/commit/391272be4017c55d6f233b2e0daf32ec4c6cebbf))
+* **desktop-rune:** add tabs on the message box for plan, files, PRs and running work ([e44d6f9](https://github.com/alexemilberg/orc/commit/e44d6f901e8e4f7206716c85f7def25075ab53b0))
+* **desktop:** add tabs on the message box for plan, files, PRs and running work ([2385aa3](https://github.com/alexemilberg/orc/commit/2385aa3da40faa8e466850ef76ae8c6fcbb9745c))
+
+## [0.50.0](https://github.com/alexemilberg/orc/compare/orc-v0.49.2...orc-v0.50.0) (2027-01-01)
+
+
+### Features
+
+* **desktop-rune:** add a trial Rune desktop app, released beside orc ([cb794af](https://github.com/alexemilberg/orc/commit/cb794af08a8565e9ecd249463081781df5c11f7b))
+* **desktop-rune:** release the Rune app beside orc, with its own updates ([f0f6ef3](https://github.com/alexemilberg/orc/commit/f0f6ef3c13d59fd78d865488efa89aec30ba6ce0))
+
 ## [0.49.2](https://github.com/alexemilberg/orc/compare/orc-v0.49.1...orc-v0.49.2) (2026-12-30)
 
 

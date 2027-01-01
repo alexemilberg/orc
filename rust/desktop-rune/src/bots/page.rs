@@ -52,7 +52,7 @@ fn bot_chat(app: &App, cx: &mut Cx<App>, ui: &mut Ui, bot: &Bot) -> El {
     let bar = ui::topbar(app, ui, title, if open { vec![] } else { vec![show] });
     let transcript = transcript(app, cx, ui, bot);
     let placeholder = format!("Message {}", bot.name);
-    let message = composer::message_box(app, cx, ui, composer::Message { chat: &bot.id, placeholder: &placeholder, disabled: None });
+    let message = composer::message_box(app, cx, ui, composer::Message { chat: &bot.id, placeholder: &placeholder, disabled: None, over: None });
     let mut main = col().key("bot").grow(1.0).shrink().min_w(0.0).h_full().child(bar).child(col().w_full().grow(1.0).shrink().min_h(0.0).child(transcript)).child(message);
     if let Some(to) = unread_to(app, bot) {
         // Mounts anew for each message that came in, which tells when there is something to report as read.
