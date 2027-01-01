@@ -150,7 +150,7 @@ fn open_chat(app: &App, t: &Theme, card: Card, s: &SessionView) -> El {
     let (title, id) = (card.title(), s.id.clone());
     let done = icon_button(&icons::CIRCLE_CHECK, "Done (ends the chat and removes the worktree later)")
         .size(Size::Xs)
-        .lit(t.tint_ready)
+        .lit(t.tint_ready.fill)
         .on_press(move |app: &mut App, tx: &mut Tx| sidebar::set_done(app, &id, true, tx));
     Frame {
         label: format!("Open chat: {title}"),
