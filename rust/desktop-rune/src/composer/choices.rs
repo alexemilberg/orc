@@ -128,6 +128,11 @@ pub fn efforts(models: &[ChatModel], s: &TurnSettings) -> Option<Efforts> {
     Some(Efforts { is_default: current == default, current, levels })
 }
 
+/// Whether fast mode is on; None when the model has none, or it is not known.
+pub fn fast(models: &[ChatModel], s: &TurnSettings) -> Option<bool> {
+    chosen(models, s.model.as_deref())?.fast.filter(|has| *has).map(|_| s.fast_mode == Some(true))
+}
+
 // ── Picks ──
 
 /// One change made in a picker.
@@ -138,6 +143,7 @@ pub enum Pick {
     Model { id: String, keeps_effort: bool },
     /// `default` goes back to the model's own.
     Effort(String),
+    Fast(bool),
     Approval(String),
     Plan(bool),
 }
@@ -158,6 +164,7 @@ impl Pick {
             Self::Harness(_) => none,
             Self::Model { id, .. } => TurnSettings { model: Some(id.clone()), ..none },
             Self::Effort(level) => TurnSettings { reasoning_effort: Some(level.clone()), ..none },
+            Self::Fast(on) => TurnSettings { fast_mode: Some(*on), ..none },
             // Picking a mode leaves plan mode; switching plan mode keeps the mode.
             Self::Approval(mode) => TurnSettings { approval_mode: Some(mode.clone()), plan_mode: Some(false), ..none },
             Self::Plan(on) => TurnSettings { approval_mode: Some(selected_approval(now).into()), plan_mode: Some(*on), ..none },
@@ -174,6 +181,7 @@ impl Pick {
         TurnSettings {
             model: c.model.or_else(|| now.model.clone()),
             reasoning_effort: c.reasoning_effort.or_else(|| now.reasoning_effort.clone().filter(|_| !drop_effort)),
+            fast_mode: c.fast_mode.or(now.fast_mode),
             approval_mode: c.approval_mode.or_else(|| now.approval_mode.clone()),
             plan_mode: c.plan_mode.or(now.plan_mode),
         }
@@ -200,6 +208,7 @@ impl Choice {
         TurnSettings {
             model: self.model.clone(),
             reasoning_effort: self.effort.clone(),
+            fast_mode: None,
             approval_mode: self.permission.clone(),
             plan_mode: self.plan.then_some(true),
         }
@@ -407,6 +416,18 @@ mod tests {
 
         assert_eq!(Pick::model(&claude[0], &effort("low")).apply(&effort("low")).reasoning_effort.as_deref(), Some("low"));
         assert_eq!(Pick::model(&claude[1], &effort("low")).apply(&effort("low")).reasoning_effort, None);
+    }
+
+    #[test]
+    fn offers_fast_mode_where_the_model_has_it() {
+        let has = |id: &str, default, fast| ChatModel { fast, ..model(id, id, default, &[], None) };
+        let models = [has("opus", true, Some(true)), has("haiku", false, Some(false)), has("old", false, None)];
+        let on = Pick::Fast(true).apply(&TurnSettings::default());
+        assert_eq!(fast(&models, &TurnSettings::default()), Some(false));
+        assert_eq!(fast(&models, &on), Some(true));
+        assert_eq!(["haiku", "old"].map(|m| fast(&models, &TurnSettings { model: Some(m.into()), ..on.clone() })), [None, None]);
+        assert_eq!(serde_json::to_value(Pick::Fast(false).change(&on)).unwrap(), json!({"fastMode": false}));
+        assert_eq!(Pick::Effort("low".into()).apply(&on).fast_mode, Some(true));
     }
 
     #[test]

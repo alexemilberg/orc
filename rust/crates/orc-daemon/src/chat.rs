@@ -52,7 +52,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{commands, diff_stats, file_diff, plugins};
 use tokio::task::{JoinError, JoinHandle};
 
-use crate::agent::{Harness, supports_effort};
+use crate::agent::{Harness, supports_effort, supports_fast};
 use crate::envelope::ApiError;
 use crate::settings::{self, Answers, Change};
 
@@ -628,6 +628,7 @@ impl Actor {
                 &SessionPatch {
                     model: change.model,
                     effort: change.effort,
+                    fast: change.fast,
                     permission_mode: change.mode,
                     activity_state: Some(activity::STARTING.into()),
                     ..Default::default()
@@ -791,7 +792,7 @@ impl Actor {
         )
     }
 
-    /// The catalog, model, effort and mode to store, from what the agent
+    /// The catalog, model, effort, fast mode and mode to store, from what the agent
     /// reported. Without a catalog the stored (wanted) values stay as they are.
     fn settings_row(&self) -> SessionPatch {
         if self.catalog.is_empty() {
@@ -804,6 +805,7 @@ impl Actor {
             // A model without effort levels has none.
             effort: supports_effort(self.harness)
                 .then(|| current(settings::EFFORT).unwrap_or_default()),
+            fast: supports_fast(self.harness).then(|| current(settings::FAST).unwrap_or_default()),
             permission_mode: self.chat_mode(),
             ..Default::default()
         }
@@ -832,7 +834,7 @@ impl Actor {
         }
     }
 
-    /// Gives a freshly opened agent the chat's model, effort and mode, where they
+    /// Gives a freshly opened agent the chat's model, effort, fast mode and mode, where they
     /// differ from its own and it offers them. A value it does not offer is
     /// dropped: the chat then shows what the agent actually runs.
     async fn apply_stored_settings(&mut self) {
@@ -853,6 +855,7 @@ impl Actor {
         for (kind, value) in [
             ("model", wanted.model),
             (settings::EFFORT, wanted.effort),
+            (settings::FAST, wanted.fast),
             ("mode", agent_mode),
         ] {
             if value.is_empty()
@@ -900,6 +903,7 @@ impl Actor {
         for (kind, value) in [
             ("model", change.model),
             (settings::EFFORT, change.effort),
+            (settings::FAST, change.fast),
             ("mode", change.mode),
         ] {
             let Some(value) = value else { continue };
@@ -913,6 +917,14 @@ impl Actor {
                     result = Err(settings::effort_not_offered(&value));
                     break;
                 }
+            }
+            if kind == settings::FAST && settings::find(&self.catalog, kind).is_none() {
+                // A model without fast mode has it off.
+                if value == "off" {
+                    continue;
+                }
+                result = Err(settings::fast_not_offered());
+                break;
             }
             let offered = if kind == "mode" {
                 settings::offers_mode(self.harness, &self.catalog, &value)

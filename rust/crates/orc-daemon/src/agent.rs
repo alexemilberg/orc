@@ -293,6 +293,12 @@ pub fn supports_effort(harness: Harness) -> bool {
     matches!(harness, Harness::ClaudeCode | Harness::Codex)
 }
 
+/// Whether the chat's fast mode can be switched: where our own driver says
+/// which models have it.
+pub fn supports_fast(harness: Harness) -> bool {
+    harness == Harness::ClaudeCode
+}
+
 /// Whether bots can, for the same reason.
 pub fn supports_bot(harness: Harness) -> bool {
     matches!(harness, Harness::ClaudeCode | Harness::Codex)

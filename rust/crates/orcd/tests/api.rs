@@ -3698,7 +3698,23 @@ async fn the_native_driver_offers_settings_titles_and_plan_mode() {
     assert_eq!(selected.get("reasoningEffort"), None, "{selected}");
     let (_, selected) = patch_settings(&d, &sid, json!({ "reasoningEffort": "low" })).await;
     assert_eq!(selected["reasoningEffort"], "low");
+
+    // Fast mode, where the model has it.
+    let (status, selected) = patch_settings(&d, &sid, json!({ "fastMode": true })).await;
+    assert_eq!(status, StatusCode::OK, "{selected}");
+    assert_eq!(selected["fastMode"], true);
+    let (_, selected) = patch_settings(&d, &sid, json!({ "model": "haiku" })).await;
+    assert_eq!(selected.get("fastMode"), None, "{selected}");
+    let (status, body) = patch_settings(&d, &sid, json!({ "fastMode": true })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "FAST_MODE_NOT_OFFERED");
+    let change = json!({ "model": "opus", "reasoningEffort": "low", "fastMode": false });
+    let (_, selected) = patch_settings(&d, &sid, change).await;
+    assert_eq!(selected.get("fastMode"), None, "{selected}");
+
     let models = models_of(&d, &sid).await;
+    assert_eq!(models["models"][1]["fast"], true);
+    assert_eq!(models["models"][2]["fast"], false);
     assert_eq!(
         models["models"][1]["efforts"],
         json!(["low", "medium", "high"])

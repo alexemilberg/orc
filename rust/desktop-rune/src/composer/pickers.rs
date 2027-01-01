@@ -291,6 +291,36 @@ fn step_slider(t: &Theme, names: &[String], value: Option<usize>, on: impl Fn(&m
         .focus_ring(2.0, 2.0, ring)
 }
 
+// ── Fast mode ──
+
+/// A switch for fast mode. None for a model without it.
+pub fn fast(ui: &Ui, p: &Picker) -> Option<El> {
+    let t = &ui.t;
+    let now = choices::fast(&p.catalog.as_ref()?.models, &p.settings)?;
+    let help = if now { "Fast mode is on. Click to turn it off" } else { "Turn on fast mode: quicker answers, may cost more" };
+    let e = row()
+        .key(format!("{}-fast", p.key))
+        .role("switch")
+        .checked(now)
+        .label("Fast mode")
+        .help(help)
+        .h(28.0)
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .radius(RADIUS_LG)
+        .hover(t.hover)
+        .press_fill(t.active)
+        .focusable(true)
+        .child(label("Fast", CONTROL, if now { t.text } else { t.muted }))
+        .child(switch(t, now));
+    if p.disabled {
+        return Some(e.disabled(true).opacity(0.5));
+    }
+    let on = p.on.clone();
+    Some(e.on_press(move |app: &mut App, tx: &mut Tx| on(app, Pick::Fast(!now), tx)))
+}
+
 // ── Permissions ──
 
 fn permission_icon(mode: &str) -> &'static Icon {
@@ -369,7 +399,7 @@ pub fn permission(app: &App, ui: &mut Ui, p: &Picker) -> El {
     pop.child(list).build(&panel_kit(&t), &mut ui.layer)
 }
 
-/// A switch's look inside a menu row; the row itself is the control.
+/// A switch's look inside a row; the row itself is the control.
 fn switch(t: &Theme, on: bool) -> El {
     let knob = el().absolute(if on { 14.0 } else { 2.0 }, 2.0).size(12.0, 12.0).radius(6.0).fill(t.background);
     el().size(28.0, 16.0).radius(8.0).fill(if on { t.primary } else { t.text.alpha(0.2) }).a11y_hidden().child(knob)
