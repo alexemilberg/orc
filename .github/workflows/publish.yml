@@ -17,6 +17,9 @@ name: Publish
 # (latest.yml, latest-linux.yml). Builds are unsigned, so Windows SmartScreen
 # warns when the installer is first run.
 #
+# The trial Rune app (rust/desktop-rune, built by rune.yml) gets a release of its
+# own, orc-rune-v<version>, which orc's own release never waits for.
+#
 # The server image (rust/docker): ghcr.io/<owner>/orc:<version> for amd64 and
 # arm64, plus `latest` for a release that is not a prerelease.
 
@@ -334,6 +337,14 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 30 }}
 
+  rune:
+    name: Rune app
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    uses: ./.github/workflows/rune.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
   # Building it also pushes it, so unlike the apps it waits for the tests. Pull
   # requests build both platforms without pushing.
   image:
@@ -464,3 +475,39 @@ jobs:
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$pr/labels/autorelease:%20pending" > /dev/null
             echo "Marked #$pr released."
           done
+
+  # The Rune app's own release. Its updater takes only orc-rune-v* tags, and
+  # orc's only orc-v*, so neither app is offered the other. If this fails, orc is
+  # out all the same: run the failed jobs again.
+  release-rune:
+    name: Publish GitHub release (Rune app)
+    needs: [prepare, test, rune]
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rune-windows-x64
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          orc-rune $VERSION, a trial of the orc desktop app drawn natively with [Rune](https://github.com/anomalyco/rune) instead of Electron. For testing; the normal app is [orc $VERSION](https://github.com/$GITHUB_REPOSITORY/releases/tag/orc-v$VERSION), which has the changes.
+
+          **Windows x64:** download and run \`orc-rune-$VERSION-windows-x64-setup.exe\`. It installs beside orc, for your user only, and keeps itself up to date from the orc-rune releases. The installer is unsigned, so Windows SmartScreen asks for confirmation ("More info" → "Run anyway").
+
+          Both apps show the same chats, from \`~/.orc\`. Settings, board ideas and saved servers are each app's own.
+          EOF
+          args=(--repo "$GITHUB_REPOSITORY" --target "$SHA" --title "orc-rune $VERSION" --notes-file notes.md)
+          [ "$PRERELEASE" = "true" ] && args+=(--prerelease) || args+=(--latest=false)
+          gh release create "orc-rune-v$VERSION" "${args[@]}" dist/*

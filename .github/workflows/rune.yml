@@ -1,0 +1,142 @@
+name: Rune app
+
+# Checks orc-rune, the trial port of the desktop app to Rune (rust/desktop-rune),
+# and builds its Windows installer. publish.yml runs it for a release and
+# publishes what it builds as orc-rune-v<version>; a pull request that changes
+# the app only builds it. It is not part of the "ci" check, and orc's own
+# release does not wait for it.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/rune.yml"
+      - "rust/desktop-rune/**"
+      - "rust/tools/release/**"
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit, branch or tag to build"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rune-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Lint and test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rust/desktop-rune
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      # Built dependencies only; saved on main only (see test.yml).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/desktop-rune
+          cache-bin: false
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+  windows:
+    name: Build Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust
+            rust/desktop-rune
+          cache-bin: false
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: rust/desktop/package-lock.json
+
+      # The installer library is the Electron app's; Electron itself is not needed.
+      - name: Install
+        working-directory: rust/desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: npm ci --no-audit --no-fund
+
+      - name: Make
+        env:
+          # The repository the app's updater looks in (src/platform/update.rs).
+          ORC_RELEASE_REPO: ${{ github.repository }}
+        run: node rust/desktop-rune/installer/make.mjs
+
+      # The installer, its checksum and the updater's feed.
+      - name: Collect the installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node rust/tools/release/version.mjs)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          grep -q "$GITHUB_REPOSITORY" rust/desktop-rune/out/app/orc-rune.exe
+          test "$(rust/desktop-rune/out/app/orcd.exe --version)" = "orcd $version"
+          mkdir dist
+          name="orc-rune-$version-windows-x64-setup.exe"
+          mv "rust/desktop-rune/out/$name" "rust/desktop-rune/out/$name.blockmap" dist/
+          (cd dist && sha256sum "$name" > "$name.sha256")
+          node rust/tools/release/feed.mjs "dist/$name" "$version"
+          ls -l dist
+
+      # Install it silently, then again the way the updater does, and start it:
+      # it must find its daemon. Not under Programs\orc, see installer.nsh.
+      - name: Install, update and start
+        shell: pwsh
+        run: |
+          $setup = Resolve-Path "dist/orc-rune-$env:VERSION-windows-x64-setup.exe"
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\rune\orc-rune'
+          foreach ($arguments in '/S', '--updated /S') {
+            $p = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "the installer exited $($p.ExitCode) for $arguments" }
+            foreach ($f in 'orc-rune.exe', 'orcd.exe', 'Uninstall orc-rune.exe') {
+              if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after $arguments : $f" }
+            }
+          }
+          $exe = Join-Path $dir 'orc-rune.exe'
+          $shown = (Get-Item $exe).VersionInfo.ProductVersion
+          if ($shown -ne $env:VERSION) { throw "the program says it is version $shown" }
+
+          $env:ORC_HOME = Join-Path $env:RUNNER_TEMP 'orc-home'
+          $app = Start-Process -FilePath $exe -PassThru
+          $running = Join-Path $env:ORC_HOME 'running.json'
+          foreach ($i in 1..60) { if ($app.HasExited -or (Test-Path $running)) { break }; Start-Sleep 1 }
+          if ($app.HasExited) { throw "the app exited $($app.ExitCode)" }
+          if (-not (Test-Path $running)) { throw 'the app started no daemon' }
+          Stop-Process -Id $app.Id
+
+      - uses: actions/upload-artifact@v7
+        with:
+          # Not orc-*: publish.yml's own release takes all of those.
+          name: rune-windows-x64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 30 }}

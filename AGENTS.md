@@ -7,7 +7,7 @@
   Electron + React + shadcn primitives). `rust/README.md` is the reference for
   phases, API, chat, worktrees, releases, state and process lifecycle.
 - `rust/desktop-rune/`: a trial port of the desktop app to Rune (native, no Electron), in
-  its own Cargo workspace. Not shipped and not built by CI; see its `README.md`.
+  its own Cargo workspace. Released beside orc as `orc-rune-v<version>`; see its `README.md`.
 - `DESIGN.md`: the UI design standard.
 
 ## Commands

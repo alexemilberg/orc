@@ -26,6 +26,9 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 [target.'cfg(windows)'.dependencies]
 rune-host = { git = "https://github.com/anomalyco/rune", rev = "f99fdb1c4e383c1b7ab2674b01d3658fdec36f57", default-features = false }
 
+[target.'cfg(windows)'.build-dependencies]
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "f99fdb1c4e383c1b7ab2674b01d3658fdec36f57", default-features = false, features = ["win-resources"] }
+
 [lints.rust]
 unsafe_code = "forbid"
 

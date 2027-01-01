@@ -1,4 +1,4 @@
-//! Updates from the repository's `orc-v*` releases (`main/updater.ts`, `main/update-feed.ts`): looks for a newer
+//! Updates from the repository's `orc-rune-v*` releases (`main/updater.ts`, `main/update-feed.ts`): looks for a newer
 //! one, downloads its installer and checks it against the release's own hash. It installs as orc quits.
 //!
 //! The repository is baked in when the app is built (`ORC_RELEASE_REPO`); without it this stays off.
@@ -20,7 +20,8 @@ use crate::prefs::app_dir;
 const FIRST_CHECK: u64 = 15_000;
 const CHECK_EVERY: u64 = 4 * 60 * 60 * 1000;
 const LOG_LIMIT: u64 = 1024 * 1024;
-const TAG_PREFIX: &str = "orc-v";
+/// Apart from the Electron app's `orc-v`, so that neither app offers the other's releases.
+const TAG_PREFIX: &str = "orc-rune-v";
 /// What electron-builder names the Windows feed; a release without it has no installer to offer.
 const FEED: &str = "latest.yml";
 
@@ -172,7 +173,7 @@ pub fn update(app: &App) -> Update {
 fn set(app: &mut App, phase: Update) {
     let changed = std::mem::discriminant(&phase) != std::mem::discriminant(&app.platform.updater.phase);
     if changed {
-        log(&format!("orc {}: {phase:?}", app_version()));
+        log(&format!("orc-rune {}: {phase:?}", app_version()));
     }
     app.platform.updater.phase = phase;
     if changed {
@@ -289,9 +290,9 @@ mod tests {
 
     #[test]
     fn picks_the_newest_release_it_can_install() {
-        let mut all = vec![release("orc-v1.1.0", &[FEED]), release("orc-v1.3.0", &["latest-linux.yml"]), release("orc-v1.2.0", &[FEED]), release("v9.0.0", &[FEED]), release("orc-v1.4.0-rc.1", &[FEED])];
-        all.push(Release { draft: true, ..release("orc-v2.0.0", &[FEED]) });
-        all.push(Release { prerelease: true, ..release("orc-v1.9.0", &[FEED]) });
+        let mut all = vec![release("orc-rune-v1.1.0", &[FEED]), release("orc-rune-v1.3.0", &["latest-linux.yml"]), release("orc-rune-v1.2.0", &[FEED]), release("orc-v9.0.0", &[FEED]), release("orc-rune-v1.4.0-rc.1", &[FEED])];
+        all.push(Release { draft: true, ..release("orc-rune-v2.0.0", &[FEED]) });
+        all.push(Release { prerelease: true, ..release("orc-rune-v1.9.0", &[FEED]) });
         assert_eq!(newest(&all, "1.0.0"), Some("1.2.0"));
         assert_eq!(newest(&all, "1.2.0"), None);
         assert_eq!(newest(&all[..5], "1.4.0-rc.0"), Some("1.4.0-rc.1"));

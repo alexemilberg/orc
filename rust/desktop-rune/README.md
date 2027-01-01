@@ -1,8 +1,8 @@
 # orc on Rune
 
 orc's desktop app drawn natively with [Rune](https://github.com/anomalyco/rune) instead of
-Electron: a port of all of [`rust/desktop`](../desktop). It is not shipped and not built by CI;
-the Electron app is still the one that is released.
+Electron: a port of all of [`rust/desktop`](../desktop). It is a trial, released beside the Electron app
+for testing (see "Releases" below); the Electron app is still orc.
 
 ```bash
 cd rust/desktop-rune
@@ -37,12 +37,27 @@ ORC_RUNE_OPEN=board cargo run -- --realtime --snap out.png --at 3 --size 1180x78
 `ORC_RUNE_OPEN` (debug builds) is `board`, `schedules`, `mode:chat`, `mode:bots`, `project:<id>` or
 `chat:<id>`, with ids as `<daemon>:<id>`, such as `chat:local:demo-1`.
 
+## Releases
+
+Every orc release also publishes this app, with the same version, as a GitHub Release of its own tagged
+`orc-rune-v<version>` (`.github/workflows/rune.yml` checks and builds it, `publish.yml` publishes it). If its
+build fails, orc is released without it. The app updates itself from those releases only, and the
+Electron app only from `orc-v*`.
+
+It installs beside orc, into `%LOCALAPPDATA%\Programs\rune\orc-rune`, with an `orcd` of its own. To build the
+installer on Windows:
+
+```bash
+(cd rust/desktop && npm ci)                # for its installer library
+node rust/desktop-rune/installer/make.mjs  # rust/desktop-rune/out/orc-rune-<version>-windows-x64-setup.exe
+```
+
+A build updates itself only when `ORC_RELEASE_REPO=<owner>/<repo>` is set.
+
 ## Not done
 
-- No installer or packaging. The updater is off unless `ORC_RELEASE_REPO` and `ORC_VERSION` are set at
-  build time; do not set them before this app has releases of its own, or it would install the
-  Electron app.
-- Only run on Windows so far.
+- Windows only: no Linux build, and it has not been run on macOS or Linux.
+- The installer is unsigned.
 
 Rune is pre-release: `Cargo.toml` pins a commit. `assets/` holds Geist and Geist Mono
 (OFL, see `assets/GEIST-LICENSE`).
