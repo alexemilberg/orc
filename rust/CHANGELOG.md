@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.52.0](https://github.com/alexemilberg/orc/compare/orc-v0.51.1...orc-v0.52.0) (2027-01-01)
+
+
+### Features
+
+* add more settings and redesign the settings page ([aa698cc](https://github.com/alexemilberg/orc/commit/aa698cca2e5f70c8494df512fc493a0830a6d1f7))
+
 ## [0.51.1](https://github.com/alexemilberg/orc/compare/orc-v0.51.0...orc-v0.51.1) (2027-01-01)
 
 
