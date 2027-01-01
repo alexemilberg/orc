@@ -88,6 +88,20 @@ impl Api {
         Ok(Project { id: qualify(daemon, &p.id), ..p })
     }
 
+    /// Makes a folder on `daemon`'s machine a Git repository with a first commit, and answers its path. `create`: the
+    /// folder is made too.
+    pub fn initialize_repository(&self, daemon: &str, path: &str, create: bool) -> ApiResult<String> {
+        let res = self.call_slow(daemon, "POST", "/api/v1/projects/initialize", &json!({ "path": path, "create": create }));
+        match res {
+            Ok(answer) => Ok(answer["path"].as_str().unwrap_or(path).to_owned()),
+            // Someone made the first commit meanwhile.
+            Err(e) if e.code == "PROJECT_ALREADY_INITIALIZED" => Ok(path.to_owned()),
+            // A daemon from before this call.
+            Err(e) if e.status == 405 => Err(ApiError::new("NOT_SUPPORTED", "This server's orc cannot create repositories yet. Update it, then try again.")),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn remove_project(&self, id: &str) -> ApiResult<()> {
         let (daemon, own) = split_id(id);
         self.call(daemon, "DELETE", &format!("/api/v1/projects/{}", enc(own)), None).map(drop)
@@ -203,6 +217,12 @@ pub fn repository_name(url: &str) -> Option<String> {
     (!bad).then(|| name.to_owned())
 }
 
+/// Whether a new project's folder can have this name on any system.
+pub fn is_folder_name(name: &str) -> bool {
+    let bad = |c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c);
+    !name.is_empty() && !name.ends_with('.') && !name.contains(bad)
+}
+
 fn unescape(s: &str) -> String {
     let (b, mut out, mut i) = (s.as_bytes(), Vec::with_capacity(s.len()), 0);
     while i < b.len() {
@@ -245,6 +265,16 @@ mod tests {
         assert_eq!(name("https://host/acme/my%20app").as_deref(), Some("my app"));
         for bad in ["not a url", "ftp://x/y", "", "https://github.com", "app", "-x@h:y"] {
             assert_eq!(name(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_new_projects_folder_is_one_plain_name() {
+        for good in ["app", "My app", ".dotfiles", "v1.2"] {
+            assert!(is_folder_name(good), "{good}");
+        }
+        for bad in ["", ".", "..", "a/b", "a\\b", "a:b", "what?", "end."] {
+            assert!(!is_folder_name(bad), "{bad}");
         }
     }
 

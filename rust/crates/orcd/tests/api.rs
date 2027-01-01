@@ -3911,6 +3911,104 @@ fn the_insecure_http_opt_in_reads_from_the_environment() {
     }
 }
 
+#[tokio::test]
+async fn a_folder_becomes_a_repository_and_then_a_project() {
+    let d = Daemon::start().await;
+    let work = tempfile::tempdir().unwrap();
+    let init = async |body: Value| {
+        d.json(reqwest::Method::POST, "/projects/initialize", Some(body))
+            .await
+    };
+
+    // A folder with files: all but the ignored ones are committed.
+    let plain = work.path().join("plain");
+    std::fs::create_dir_all(plain.join("src")).unwrap();
+    std::fs::write(plain.join("src").join("a.txt"), "a\n").unwrap();
+    std::fs::write(plain.join(".env"), "SECRET=1\n").unwrap();
+    std::fs::write(plain.join(".gitignore"), ".env\n").unwrap();
+    let (status, body) = init(json!({ "path": p(&plain) })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "path": p(&plain) }));
+    assert_eq!(
+        git_out(&plain, &["ls-tree", "-r", "--name-only", "HEAD"]),
+        ".gitignore\nsrc/a.txt"
+    );
+    let (status, body) = d.add(json!({ "path": p(&plain) })).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = init(json!({ "path": p(&plain) })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "PROJECT_ALREADY_INITIALIZED");
+
+    // A repository without a commit gets one.
+    let unborn = repo(work.path(), "unborn", true);
+    let (status, body) = init(json!({ "path": p(&unborn) })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(git_out(&unborn, &["rev-list", "--count", "HEAD"]), "1");
+
+    // A new folder, with its missing parent; only once.
+    let new = work.path().join("deep").join("new");
+    let (status, body) = init(json!({ "path": p(&new), "create": true })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = d.add(json!({ "path": p(&new) })).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = init(json!({ "path": p(&new), "create": true })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "PATH_EXISTS");
+    assert!(new.join(".git").exists(), "what was there stays");
+
+    d.stop().await;
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_become_a_repository_is_left_as_it_was() {
+    let d = Daemon::start().await;
+    let work = tempfile::tempdir().unwrap();
+    let init = async |body: Value| {
+        d.json(reqwest::Method::POST, "/projects/initialize", Some(body))
+            .await
+    };
+
+    let (status, body) = init(json!({ "path": p(&work.path().join("missing")) })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "INVALID_PATH");
+
+    let outer = work.path().join("outer");
+    repo(&outer.join("libs"), "one", false);
+    let (_, body) = init(json!({ "path": p(&outer) })).await;
+    assert_eq!(body["code"], "PROJECT_NESTED_GIT_REPOSITORY", "{body}");
+    assert_eq!(body["details"]["nestedRepositories"], json!(["libs/one"]));
+    assert!(!outer.join(".git").exists());
+
+    // Git metadata that git cannot read is never touched.
+    let broken = work.path().join("broken");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join(".git"), "gitdir: nowhere\n").unwrap();
+    let (_, body) = init(json!({ "path": p(&broken) })).await;
+    assert_eq!(body["code"], "UNSUPPORTED_GIT_REPO", "{body}");
+    assert!(broken.join(".git").exists());
+
+    // The daemon's own state.
+    let (_, info) = d.json(reqwest::Method::GET, "/daemon", None).await;
+    let inside = Path::new(info["home"].as_str().unwrap()).join("x");
+    let (_, body) = init(json!({ "path": p(&inside), "create": true })).await;
+    assert_eq!(body["code"], "PROJECT_SETUP_PATH_UNSAFE", "{body}");
+    assert!(!inside.exists());
+
+    // A part of a repository says which, when opened as a project.
+    let whole = repo(work.path(), "whole", false);
+    let part = whole.join("part");
+    std::fs::create_dir_all(&part).unwrap();
+    let (_, body) = d.add(json!({ "path": p(&part) })).await;
+    assert_eq!(body["code"], "NOT_A_GIT_REPO", "{body}");
+    let named = body["details"]["insideRepository"].as_str().unwrap();
+    assert_eq!(
+        std::fs::canonicalize(named).unwrap(),
+        std::fs::canonicalize(&whole).unwrap()
+    );
+
+    d.stop().await;
+}
+
 /// A `file://` URL for a local repository, which git clones without a network.
 fn file_url(path: &Path) -> String {
     let path = p(path).replace('\\', "/");

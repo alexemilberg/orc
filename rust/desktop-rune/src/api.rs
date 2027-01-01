@@ -125,6 +125,11 @@ impl Api {
         self.send(daemon, method, path, text.as_ref().map(|t| ("application/json", t.as_bytes())), TIMEOUT)
     }
 
+    /// `call`, for what may take the daemon minutes.
+    pub fn call_slow(&self, daemon: &str, method: &str, path: &str, body: &Value) -> ApiResult<Value> {
+        self.send(daemon, method, path, Some(("application/json", body.to_string().as_bytes())), UPLOAD_TIMEOUT)
+    }
+
     pub fn upload(&self, daemon: &str, path: &str, bytes: &[u8]) -> ApiResult<Value> {
         self.send(daemon, "POST", path, Some(("application/octet-stream", bytes)), UPLOAD_TIMEOUT)
     }

@@ -28,7 +28,7 @@ use crate::projects::{self, Projects};
 use crate::pull_requests::{self, PullRequests};
 use crate::schedules::{self, Schedules};
 use crate::sessions::{self, Sessions};
-use crate::{agent_tools, clone, fs_dirs};
+use crate::{agent_tools, clone, fs_dirs, init};
 use crate::{bot_memory, bot_plugins};
 
 /// Service name reported by the probes; the Go daemon reports its own.
@@ -190,6 +190,7 @@ pub fn build(
             post(clone::prepare_stream_handler),
         )
         .route("/projects/clone/cleanup", post(clone::cleanup_handler))
+        .route("/projects/initialize", post(init::handler))
         .route("/fs/dirs", get(fs_dirs::handler))
         .route(
             "/projects/{id}",

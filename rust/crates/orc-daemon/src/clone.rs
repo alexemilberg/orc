@@ -223,7 +223,7 @@ pub fn default_parent(orc_home: &Path) -> PathBuf {
 /// Refuses a destination too broad to clone into or remove on failure: a
 /// filesystem root, the home folder or its Desktop, Documents or Downloads,
 /// and orc's own state (except its clone folder).
-fn check_destination_safety(
+pub(crate) fn check_destination_safety(
     target: &Path,
     home: Option<&Path>,
     orc_home: &Path,
@@ -558,7 +558,7 @@ async fn run_git_clone(
     }
 }
 
-async fn remove_dir(path: PathBuf) -> std::io::Result<()> {
+pub(crate) async fn remove_dir(path: PathBuf) -> std::io::Result<()> {
     tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&path) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         other => other,
