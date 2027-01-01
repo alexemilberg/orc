@@ -27,11 +27,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use orc_acp::{
-    AcpError, AgentProcess, Client, ConfigOption, Incoming, LaunchSpec, McpServer,
+    AcpError, AgentProcess, BackgroundTask, Client, ConfigOption, Incoming, LaunchSpec, McpServer,
     PermissionOutcome, PermissionResponder, Prompt, SessionUpdate, StopReason, ToolCall,
     ToolCallUpdate,
 };
@@ -139,7 +140,13 @@ pub type Renew =
 pub struct Launch {
     pub first: AgentLaunch,
     pub renew: Renew,
+    /// Where the chat keeps what its agent runs in the background.
+    pub background: BackgroundWork,
 }
+
+/// What each chat's agent runs in the background now, by session. Only in
+/// memory: it ends with the agent.
+pub type BackgroundWork = Arc<Mutex<HashMap<String, Vec<BackgroundTask>>>>;
 
 /// The chat's task, for the caller to spawn. With `resume`, the agent reopens
 /// that earlier conversation (its provider session id) instead of starting a
@@ -179,6 +186,7 @@ pub fn task(
         catalog: Vec::new(),
         renew,
         relaunch: false,
+        background: agent.background,
         dirty: false,
     };
     actor.run(launch, commands, on_exit)
@@ -227,6 +235,7 @@ struct Actor {
     renew: Renew,
     /// Launch the agent anew once the running turn has ended.
     relaunch: bool,
+    background: BackgroundWork,
     /// Written but not yet announced.
     dirty: bool,
 }
@@ -567,6 +576,7 @@ impl Actor {
         })
         .await;
         process.kill().await;
+        self.set_background(Vec::new());
         self.client = None;
         self.resume = Some(std::mem::take(&mut self.provider_session)).filter(|s| !s.is_empty());
         self.session_meta = agent.session_meta;
@@ -626,6 +636,7 @@ impl Actor {
         code: &'static str,
         terminated: bool,
     ) {
+        self.set_background(Vec::new());
         for (_, approval) in self.approvals.drain() {
             approval.responder.respond(PermissionOutcome::Cancelled);
         }
@@ -1213,6 +1224,11 @@ impl Actor {
                 self.save_settings().await;
                 return;
             }
+            SessionUpdate::Background(tasks) => {
+                self.set_background(tasks);
+                self.announce().await;
+                return;
+            }
             SessionUpdate::CurrentMode { mode_id } => {
                 settings::set_current(&mut self.catalog, "mode", &mode_id);
                 self.save_settings().await;
@@ -1428,6 +1444,7 @@ impl Actor {
                 }
             }
             SessionUpdate::SessionInfo { .. }
+            | SessionUpdate::Background(_)
             | SessionUpdate::ConfigOptions(_)
             | SessionUpdate::CurrentMode { .. }
             | SessionUpdate::Usage { .. }
@@ -1622,6 +1639,16 @@ impl Actor {
             tracing::error!(session = %self.session_id, error = %format!("{err:#}"), "could not record chat change");
         }
         self.dirty = true;
+    }
+
+    /// Keeps what the agent runs in the background, for the next snapshot.
+    fn set_background(&self, tasks: Vec<BackgroundTask>) {
+        let mut all = self.background.lock().expect("background lock");
+        if tasks.is_empty() {
+            all.remove(&self.session_id);
+        } else {
+            all.insert(self.session_id.clone(), tasks);
+        }
     }
 
     async fn announce(&mut self) {
