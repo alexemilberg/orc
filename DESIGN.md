@@ -350,6 +350,7 @@ When several peer objects are primarily chosen or scanned—projects, settings s
 - The terminal is a working surface, not a decorative dark panel. Preserve its own palette, contrast, scroll behavior, and selection semantics.
 - Never layer translucent UI or decorative gradients over live terminal content.
 - Chat and TUI are alternate interfaces for the same session. Their surrounding orientation and actions must remain coherent across mode changes.
+- **orc (`rust/desktop` and `rust/desktop-rune`):** a code chat's message box has tabs on its top edge, whichever sidebars are open: Plan, Files, PR and Running (agents and commands, also those in the background). A tab is there only when it has something to tell, with its count. Pressing it opens its list above the tabs, so the tabs stay under the pointer; pressing it again closes it. Running is last because it comes and goes, counts a command only after 3 seconds, and stays while open. The tabs are 26px, in the box's own card fill, at half strength unless open.
 
 ## 10. Motion, transitions, and feedback
 

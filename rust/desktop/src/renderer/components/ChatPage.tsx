@@ -75,6 +75,7 @@ import {
 	type RailTab,
 	type RailView,
 } from "../lib/inspector-prefs";
+import { BoxTabs } from "./BoxTabs";
 import { ChatInspector } from "./ChatInspector";
 import { useEdgePeek } from "./EdgePeek";
 import { ChatMarkdown, OpenFile } from "./ChatMarkdown";
@@ -111,6 +112,16 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 		const el = scroller.current;
 		if (el && atBottom.current) el.scrollTop = el.scrollHeight;
 	}, [conversation]);
+	// And when the message box grows, as it does with a tab open over it.
+	useEffect(() => {
+		const el = scroller.current;
+		if (!el) return;
+		const sizes = new ResizeObserver(() => {
+			if (atBottom.current) el.scrollTop = el.scrollHeight;
+		});
+		sizes.observe(el);
+		return () => sizes.disconnect();
+	}, []);
 
 	// Only an ended chat refuses messages. Without a running agent (after a
 	// restart or a crash) a message starts it again and resumes the chat.
@@ -304,6 +315,7 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 							plain={plain}
 							conversation={conversation}
 							online={daemon.phase === "ready"}
+							over={plain ? null : <BoxTabs key={session.id} session={session} conversation={conversation} refreshKey={gitKey} onJump={jumpFromRail} onOpenFile={(path) => openFileDiff(path)} />}
 						/>
 					</div>
 					{tabs.tabs.map((tab) => ("commit" in tab ? <CommitPanel key={`${session.id} ${tab.key}`} sessionId={session.id} tab={tab} active={tab === activeTab} /> : null))}
@@ -827,6 +839,7 @@ export function Composer({
 	conversation,
 	online,
 	autoFocus = false,
+	over,
 }: {
 	sessionId: string;
 	busy: boolean;
@@ -840,6 +853,8 @@ export function Composer({
 	online: boolean;
 	/** Ready to type in as the chat opens. */
 	autoFocus?: boolean;
+	/** Stands on the box, edge to edge with it. */
+	over?: ReactNode;
 }) {
 	const [text, setText] = useState("");
 	const [sending, setSending] = useState(false);
@@ -922,61 +937,64 @@ export function Composer({
 		// focus ring is inset in both, since a ring cannot ease from outside to inside.
 		<div className="@container shrink-0">
 			<div className="mx-auto flex w-full max-w-[768px] flex-col gap-1.5 px-6 py-3 transition-[padding,gap] duration-panel ease-out motion-reduce:transition-none @max-[768px]:gap-0 @max-[768px]:p-0">
-				<div
-					className={cn("relative flex flex-col gap-1 rounded-lg bg-card p-2 ring-inset transition-[border-radius] duration-panel ease-out motion-reduce:transition-none focus-within:ring-2 focus-within:ring-ring @max-[768px]:rounded-none", attachments.dragging && "ring-2 ring-ring")}
-					{...attachments.dropProps}
-				>
-					{slash.menu}
-					{attachments.tiles}
-					<textarea
-						ref={area}
-						rows={1}
-						autoFocus={autoFocus}
-						value={text}
-						disabled={disabledReason !== null}
-						onChange={(e) => {
-							setText(e.target.value);
-							slash.noteCaret();
-						}}
-						{...slash.textareaProps}
-						onKeyDown={onKeyDown}
-						onPaste={attachments.onPaste}
-						aria-label="Message"
-						placeholder={disabledReason ?? placeholder}
-						className="max-h-[200px] min-h-8 resize-none bg-transparent px-1.5 py-1.5 text-body text-foreground outline-none placeholder:text-passive disabled:cursor-not-allowed"
-					/>
-					<div className="flex h-7 items-center justify-between gap-2">
-						{disabledReason === null ? (
-							<div className="flex min-w-0 items-center gap-1">
-								{attachments.button}
-								<AgentModelPicker harness={harness || undefined} catalog={catalog} settings={settings} onChange={(change) => void changeSettings(change)} disabled={!online} />
-								<EffortPicker catalog={catalog} settings={settings} onChange={(change) => void changeSettings(change)} disabled={!online} />
-							</div>
-						) : (
-							<span />
-						)}
-						<div className="flex shrink-0 items-center gap-1">
-							{disabledReason === null && !plain ? (
-								<>
-									<PermissionPicker catalog={catalog} settings={settings} onChange={(change) => void changeSettings(change)} disabled={!online} />
-									<PlanPill settings={settings} onChange={(change) => void changeSettings(change)} disabled={!online} />
-								</>
-							) : null}
-							<ContextMeter usage={conversation?.usage} />
-							{busy ? (
-								<Button variant="secondary" size="icon-sm" aria-label="Stop" title="Stop" onClick={() => void stop()} disabled={stopping}>
-									<Square className="size-3" />
+				<div className="flex min-w-0 flex-col">
+					{over}
+					<div
+						className={cn("relative flex flex-col gap-1 rounded-lg bg-card p-2 ring-inset transition-[border-radius] duration-panel ease-out motion-reduce:transition-none focus-within:ring-2 focus-within:ring-ring @max-[768px]:rounded-none", attachments.dragging && "ring-2 ring-ring")}
+						{...attachments.dropProps}
+					>
+						{slash.menu}
+						{attachments.tiles}
+						<textarea
+							ref={area}
+							rows={1}
+							autoFocus={autoFocus}
+							value={text}
+							disabled={disabledReason !== null}
+							onChange={(e) => {
+								setText(e.target.value);
+								slash.noteCaret();
+							}}
+							{...slash.textareaProps}
+							onKeyDown={onKeyDown}
+							onPaste={attachments.onPaste}
+							aria-label="Message"
+							placeholder={disabledReason ?? placeholder}
+							className="max-h-[200px] min-h-8 resize-none bg-transparent px-1.5 py-1.5 text-body text-foreground outline-none placeholder:text-passive disabled:cursor-not-allowed"
+						/>
+						<div className="flex h-7 items-center justify-between gap-2">
+							{disabledReason === null ? (
+								<div className="flex min-w-0 items-center gap-1">
+									{attachments.button}
+									<AgentModelPicker harness={harness || undefined} catalog={catalog} settings={settings} onChange={(change) => void changeSettings(change)} disabled={!online} />
+									<EffortPicker catalog={catalog} settings={settings} onChange={(change) => void changeSettings(change)} disabled={!online} />
+								</div>
+							) : (
+								<span />
+							)}
+							<div className="flex shrink-0 items-center gap-1">
+								{disabledReason === null && !plain ? (
+									<>
+										<PermissionPicker catalog={catalog} settings={settings} onChange={(change) => void changeSettings(change)} disabled={!online} />
+										<PlanPill settings={settings} onChange={(change) => void changeSettings(change)} disabled={!online} />
+									</>
+								) : null}
+								<ContextMeter usage={conversation?.usage} />
+								{busy ? (
+									<Button variant="secondary" size="icon-sm" aria-label="Stop" title="Stop" onClick={() => void stop()} disabled={stopping}>
+										<Square className="size-3" />
+									</Button>
+								) : null}
+								<Button
+									size="icon-sm"
+									aria-label="Send"
+									title={`Send (${sendKeyLabel(sendKey)})`}
+									onClick={() => void send()}
+									disabled={(!text.trim() && attachments.empty) || sending || attachments.adding || disabledReason !== null}
+								>
+									{sending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}
 								</Button>
-							) : null}
-							<Button
-								size="icon-sm"
-								aria-label="Send"
-								title={`Send (${sendKeyLabel(sendKey)})`}
-								onClick={() => void send()}
-								disabled={(!text.trim() && attachments.empty) || sending || attachments.adding || disabledReason !== null}
-							>
-								{sending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}
-							</Button>
+							</div>
 						</div>
 					</div>
 				</div>

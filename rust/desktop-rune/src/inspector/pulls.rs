@@ -14,6 +14,7 @@ use crate::icons;
 use crate::theme::{CAPTION, LABEL, RADIUS, Theme};
 use crate::ui::{self, Size, Ui, Variant, glyph, label, loading};
 
+use super::box_tabs::shows_pulls;
 use super::parts::{change_counts, empty, rail_problem};
 use super::pull_words::{pull_error, pull_facts, pull_glyph, pull_names, pull_tone};
 use super::rail::{section_with, shown_view, state, wide};
@@ -62,7 +63,7 @@ fn poll(app: &mut App, chat: &str) {
     let id = chat.to_owned();
     app.after(POLL_MS, move |app, tx| {
         state(app, &id).pulls.polling = false;
-        if app.shown_chats().contains(&id) && shown_view(app, &id) == Some(View::Changes) {
+        if app.shown_chats().contains(&id) && (shown_view(app, &id) == Some(View::Changes) || shows_pulls(app, &id)) {
             if tx.window_visible() {
                 refresh(app, &id);
             }
@@ -179,28 +180,31 @@ pub fn view(app: &App, t: &Theme, chat: &str, rail: &Rail) -> El {
             .expanded(attaching)
     });
     let count = (!prs.is_empty()).then(|| prs.len().to_string());
-    let body = || {
-        let mut body = Vec::new();
-        let Some(read) = read else { return vec![loading(t, "Looking for pull requests").px(6.0)] };
-        body.extend(read.attach.as_ref().map(|form| attach_form(t, chat, form)));
-        let detach_error = read.detach_error.as_ref().filter(|(url, _)| prs.iter().any(|p| p.url == *url)).map(|(_, e)| e);
-        let hosts = || read.data.as_ref()?.problem.as_ref().map(|p| &p.message);
-        let problem = detach_error.or(read.hosts_error.as_ref()).or(read.stored_error.as_ref()).or_else(hosts);
-        if !prs.is_empty() {
-            body.push(wide(prs.iter().zip(pull_names(prs)).map(|(pr, name)| pull(t, chat, pr, &name, read.detaching))));
-        } else if problem.is_none() {
-            body.push(if read.refreshed {
-                empty(t, "None yet. One opened from this chat's branch shows up here.")
-            } else {
-                loading(t, "Looking for pull requests").role("status").px(6.0)
-            });
-        }
-        body.extend(problem.map(|p| rail_problem(t, p).px(6.0).py(4.0)));
-        body
-    };
     let id = chat.to_owned();
     let toggle = move |app: &mut App, _: &mut Tx| set_rail(app, &id, |r| r.toggle(Section::Pulls));
+    let body = || read.and_then(|r| r.attach.as_ref()).map(|form| attach_form(t, chat, form)).into_iter().chain(list(app, t, chat)).collect();
     section_with(t, "Pull requests", count.as_deref(), add, open, toggle, if open { body() } else { Vec::new() })
+}
+
+/// The chat's pull requests, or why there are none to show.
+pub fn list(app: &App, t: &Theme, chat: &str) -> Vec<El> {
+    let Some(read) = app.inspector.chats.get(chat).map(|c| &c.pulls) else { return vec![loading(t, "Looking for pull requests").px(6.0)] };
+    let prs = read.data.as_ref().map_or(&[][..], |d| &d.prs);
+    let mut body = Vec::new();
+    let detach_error = read.detach_error.as_ref().filter(|(url, _)| prs.iter().any(|p| p.url == *url)).map(|(_, e)| e);
+    let hosts = || read.data.as_ref()?.problem.as_ref().map(|p| &p.message);
+    let problem = detach_error.or(read.hosts_error.as_ref()).or(read.stored_error.as_ref()).or_else(hosts);
+    if !prs.is_empty() {
+        body.push(wide(prs.iter().zip(pull_names(prs)).map(|(pr, name)| pull(t, chat, pr, &name, read.detaching))));
+    } else if problem.is_none() {
+        body.push(if read.refreshed {
+            empty(t, "None yet. One opened from this chat's branch shows up here.")
+        } else {
+            loading(t, "Looking for pull requests").role("status").px(6.0)
+        });
+    }
+    body.extend(problem.map(|p| rail_problem(t, p).px(6.0).py(4.0)));
+    body
 }
 
 /// Opens the pull request in the browser; detaching is beside the link, not in it.

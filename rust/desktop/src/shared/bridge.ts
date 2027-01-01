@@ -507,6 +507,18 @@ export interface ConversationActivity {
 	};
 }
 
+/** Rust-only: a command or agent that runs on behind the chat; the step that started it has ended. */
+export interface BackgroundTask {
+	id: string;
+	/** `shell`, `agent` or `other`. */
+	kind: string;
+	description: string;
+	command?: string;
+	/** The step that started it (`detail.toolCallId`). */
+	toolCallId?: string;
+	startedAt: string;
+}
+
 /** `ConversationSnapshotResponse`, the fields the slim app reads. */
 export interface ConversationSnapshot {
 	conversationId: string;
@@ -525,6 +537,8 @@ export interface ConversationSnapshot {
 	settings?: TurnSettings;
 	/** How full the context window is; null until the agent reports it. */
 	usage?: ConversationUsage | null;
+	/** Rust-only: what runs in the background now; absent from an older daemon. */
+	background?: BackgroundTask[];
 }
 
 /** `ConversationTurnSettingsPayload` (the parts orc uses). */

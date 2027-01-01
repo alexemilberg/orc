@@ -7,7 +7,7 @@ use crate::chat::{self, files::{show_all, status_mark}, tabs::Tab};
 use crate::icons;
 use crate::theme::{BODY, CAPTION, LABEL, Theme, weight};
 use crate::ui::{self, Size, Ui, Variant, glyph, label, spinner};
-use crate::wire::{Conversation, SessionView};
+use crate::wire::{Conversation, PlanEntry, SessionView};
 
 use super::model::{self, ChangedFile, FeedEvent, FeedTone, StatusTone};
 use super::parts::{change_counts, cut, empty, file_path, list_row};
@@ -31,20 +31,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, ui: &Ui, chat: &str, rail: &Rail) -> Ve
     if let Some(plan) = c.and_then(|c| model::latest_plan(&c.activities)) {
         let done = plan.iter().filter(|e| e.status == "completed").count();
         out.push(own_section(t, chat, rail, Section::Plan, "Plan", Some(&format!("{done}/{}", plan.len())), || {
-            let entries = plan.iter().map(|e| {
-                let (mark, ink) = match e.status.as_str() {
-                    "completed" => (&icons::CIRCLE_CHECK, t.muted),
-                    "in_progress" => (&icons::CIRCLE_DOT, t.working),
-                    _ => (&icons::CIRCLE, t.text),
-                };
-                let done = e.status == "completed";
-                let mut words = label(&e.content, LABEL, if done { t.muted } else { t.text }).wrap().grow(1.0).shrink();
-                if done {
-                    words = words.strike(0, e.content.len(), Some(t.passive));
-                }
-                row().w_full().gap(8.0).items_start().child(row().pt(3.0).child(glyph(mark, 12.0, ink)).label(e.status.replace('_', " "))).child(words)
-            });
-            vec![col().role("list").w_full().gap(4.0).px(6.0).children(entries)]
+            vec![plan_list(t, plan)]
         }));
     }
     out.push(own_section(t, chat, rail, Section::Files, "Files changed", count(files.len()).as_deref(), || {
@@ -60,6 +47,24 @@ pub fn view(app: &App, cx: &mut Cx<App>, ui: &Ui, chat: &str, rail: &Rail) -> Ve
     }));
     out.push(own_section(t, chat, rail, Section::Workspace, "Workspace", None, || workspace(app, t, s, c, now)));
     out
+}
+
+/// The steps of a plan, those done struck out.
+pub fn plan_list(t: &Theme, plan: &[PlanEntry]) -> El {
+    let entries = plan.iter().map(|e| {
+        let (mark, ink) = match e.status.as_str() {
+            "completed" => (&icons::CIRCLE_CHECK, t.muted),
+            "in_progress" => (&icons::CIRCLE_DOT, t.working),
+            _ => (&icons::CIRCLE, t.text),
+        };
+        let done = e.status == "completed";
+        let mut words = label(&e.content, LABEL, if done { t.muted } else { t.text }).wrap().grow(1.0).shrink();
+        if done {
+            words = words.strike(0, e.content.len(), Some(t.passive));
+        }
+        row().w_full().gap(8.0).items_start().child(row().pt(3.0).child(glyph(mark, 12.0, ink)).label(e.status.replace('_', " "))).child(words)
+    });
+    col().role("list").w_full().gap(4.0).px(6.0).children(entries)
 }
 
 fn dot(size: f32, ink: Color) -> El {
@@ -134,18 +139,7 @@ fn fact_list(t: &Theme, facts: Vec<Fact>) -> El {
 fn changed(app: &App, t: &Theme, chat: &str, files: &[ChangedFile]) -> Vec<El> {
     let all = app.inspector.chats.get(chat).is_some_and(|c| c.all_files);
     let shown = if all { files } else { &files[..files.len().min(FILES_SHOWN)] };
-    let rows = shown.iter().map(|f| {
-        let mark = if f.running { row().w(14.0).center().child(spinner(t, 12.0, t.working)).label("Editing") } else { status_mark(t, f.status.as_deref()) };
-        let count = change_counts(t, f.additions, f.deletions).or_else(|| (f.edits > 1).then(|| label(format!("×{}", f.edits), CAPTION.mono(), t.passive)));
-        let (id, path) = (chat.to_owned(), f.path.clone());
-        list_row(t, format!("file {}", f.path), &f.path).help(format!("{}: show the diff", f.path)).child(mark).child(file_path(t, &f.path)).children(count).on_press(
-            move |app: &mut App, tx: &mut Tx| {
-                let tab = Tab::Diff { path: path.clone(), display: path.clone(), turn: None, uncommitted: false };
-                chat::open_tab(app, &id, tab, tx);
-            },
-        )
-    });
-    let mut out = vec![wide(rows)];
+    let mut out = vec![wide(shown.iter().map(|f| file_row(t, chat, f)))];
     if files.len() > FILES_SHOWN {
         let id = chat.to_owned();
         out.push(show_all(t, files.len(), all, move |app, _| {
@@ -154,6 +148,19 @@ fn changed(app: &App, t: &Theme, chat: &str, files: &[ChangedFile]) -> Vec<El> {
         }).mt(2.0));
     }
     out
+}
+
+/// A file the chat changed; pressing it opens every edit of it.
+pub fn file_row(t: &Theme, chat: &str, f: &ChangedFile) -> El {
+    let mark = if f.running { row().w(14.0).center().child(spinner(t, 12.0, t.working)).label("Editing") } else { status_mark(t, f.status.as_deref()) };
+    let count = change_counts(t, f.additions, f.deletions).or_else(|| (f.edits > 1).then(|| label(format!("×{}", f.edits), CAPTION.mono(), t.passive)));
+    let (id, path) = (chat.to_owned(), f.path.clone());
+    list_row(t, format!("file {}", f.path), &f.path).help(format!("{}: show the diff", f.path)).child(mark).child(file_path(t, &f.path)).children(count).on_press(
+        move |app: &mut App, tx: &mut Tx| {
+            let tab = Tab::Diff { path: path.clone(), display: path.clone(), turn: None, uncommitted: false };
+            chat::open_tab(app, &id, tab, tx);
+        },
+    )
 }
 
 fn step(t: &Theme, chat: &str, e: &FeedEvent, now: i64) -> El {

@@ -99,10 +99,13 @@ wire! {
         #[serde(skip_serializing_if = "Option::is_none")] plan_mode: Option<bool>,
     }
     Usage { context_used: u64, context_window: u64, }
+    /// What goes on after the step that started it. `kind`: `shell`, `agent` or `other`.
+    BackgroundTask { id: String, kind: String, description: String, command: Option<String>, tool_call_id: Option<String>, started_at: String, }
     /// `controller`: `connecting`, `ready`, `busy`, `hibernated` or `stopped`.
     Conversation {
         conversation_id: String, session_id: String, controller: String, title: String, latest_sequence: i64,
         turns: Vec<Turn>, messages: Vec<Message>, activities: Vec<Activity>, settings: Option<TurnSettings>, usage: Option<Usage>,
+        background: Vec<BackgroundTask>,
     }
     ChatModel { id: String, display_name: String, description: Option<String>, default: bool, efforts: Option<Vec<String>>, default_effort: Option<String>, }
     PermissionModeChoice { approval_mode: String, plan_mode: bool, name: String, description: Option<String>, }

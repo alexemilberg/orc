@@ -94,6 +94,7 @@ pub struct Sessions {
     /// Each entry carries the generation it was registered with, so an agent
     /// that exits late cannot unregister the one that replaced it.
     live: Mutex<HashMap<String, (u64, mpsc::UnboundedSender<Command>)>>,
+    background: chat::BackgroundWork,
     generation: AtomicU64,
     /// Work that outlives a request and writes to the store: chat tasks and
     /// preparing and removing worktrees. [`Self::shutdown`] waits for it.
@@ -368,6 +369,7 @@ impl Sessions {
             ),
             worktrees: Worktrees::new(worktrees_root),
             live: Mutex::new(HashMap::new()),
+            background: chat::BackgroundWork::default(),
             generation: AtomicU64::new(0),
             tasks: Mutex::new(JoinSet::new()),
             stop: watch::channel(false).0,
@@ -582,6 +584,7 @@ impl Sessions {
         let mut live = self.live.lock().expect("live lock");
         if live.get(id).is_some_and(|(g, _)| *g == generation) {
             live.remove(id);
+            self.background.lock().expect("background lock").remove(id);
         }
     }
 
@@ -615,6 +618,7 @@ impl Sessions {
                         Some(me.agent_launch(&session, &session.permission_mode))
                     })
                 }),
+                background: self.background.clone(),
             },
             resume,
             first_turn,
@@ -1560,7 +1564,22 @@ impl Sessions {
             .map_err(internal)?;
         let session = session.ok_or_else(not_found)?;
         let live = self.sender(&session.id).is_some();
-        Ok(snapshot_view(&session, &conv, live))
+        let mut view = snapshot_view(&session, &conv, live);
+        view["background"] = self.background_view(&session.id);
+        Ok(view)
+    }
+
+    /// The commands and agents a chat's agent runs in the background now.
+    fn background_view(&self, id: &str) -> Value {
+        let all = self.background.lock().expect("background lock");
+        let tasks = all.get(id).map_or(&[][..], Vec::as_slice);
+        let view = |t: &orc_acp::BackgroundTask| {
+            json!({
+                "id": t.id, "kind": t.kind, "description": t.description, "command": t.command,
+                "toolCallId": t.tool_call_id, "startedAt": t.started_at,
+            })
+        };
+        tasks.iter().map(view).collect()
     }
 
     /// `GET .../conversation/file-diff`: one file's edits, in order, for the

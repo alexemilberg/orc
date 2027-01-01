@@ -139,7 +139,8 @@ fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, s: &SessionView) -> El 
         _ => format!("Message {}", super::agent_name(s)),
     };
     let disabled = s.is_terminated.then_some("This chat is done.");
-    composer::message_box(app, cx, ui, composer::Message { chat: &s.id, placeholder: &placeholder, disabled })
+    let over = inspector::box_tabs(app, cx, ui, s);
+    composer::message_box(app, cx, ui, composer::Message { chat: &s.id, placeholder: &placeholder, disabled, over })
 }
 
 #[cfg(test)]

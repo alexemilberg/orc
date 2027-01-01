@@ -593,3 +593,29 @@ fn a_prompt_puts_its_images_before_its_text() {
         json!([{ "type": "text", "text": "" }])
     );
 }
+
+#[test]
+fn background_work_comes_with_the_session_info() {
+    let update = |meta: Value| {
+        SessionUpdate::from_wire(&json!({ "sessionUpdate": "session_info_update", "_meta": meta }))
+    };
+    let tasks = json!([
+        { "id": "b1", "kind": "shell", "description": "Serve", "command": "npm run dev",
+          "toolCallId": "t1", "startedAt": "2026-12-07T10:00:00Z" },
+        { "description": "no id" },
+    ]);
+    let SessionUpdate::Background(tasks) = update(json!({ "orc/background": tasks })) else {
+        panic!()
+    };
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].command.as_deref(), Some("npm run dev"));
+    assert_eq!(tasks[0].tool_call_id.as_deref(), Some("t1"));
+    assert_eq!(
+        update(json!({ "orc/background": [] })),
+        SessionUpdate::Background(vec![])
+    );
+    assert_eq!(
+        update(json!({ "orc/compaction": {} })),
+        SessionUpdate::SessionInfo { title: None }
+    );
+}

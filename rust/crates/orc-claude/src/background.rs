@@ -35,6 +35,8 @@ struct Task {
     ended: Option<Instant>,
     ambient: bool,
     background: bool,
+    /// The tool call that started it.
+    tool_call: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -54,6 +56,8 @@ pub struct Background {
     task_ended: Option<Instant>,
     /// Background launches: their command and output file.
     launches: HashMap<String, (Option<String>, Option<PathBuf>)>,
+    /// What [`Self::news`] last told.
+    told: Vec<Value>,
 }
 
 fn now_iso() -> String {
@@ -91,29 +95,32 @@ impl Background {
                         task["run_id"].as_str(),
                         previous.and_then(|p| p.run_id.as_deref()),
                     );
-                    let record = Task {
-                        id: id.to_string(),
-                        run_id: task["run_id"]
-                            .as_str()
-                            .map(str::to_string)
-                            .or_else(|| previous.filter(|_| same).and_then(|p| p.run_id.clone())),
-                        kind: match task["task_type"].as_str() {
-                            Some("local_bash") => "shell",
-                            Some("local_agent") => "agent",
-                            _ => "other",
-                        },
-                        description: task["description"].as_str().unwrap_or("").to_string(),
-                        state: "running".into(),
-                        started_at: previous
-                            .filter(|_| same)
-                            .map(|p| p.started_at.clone())
-                            .unwrap_or_else(now_iso),
-                        ended_at: None,
-                        ended: None,
-                        ambient: task["ambient"] == true
-                            || (same && previous.is_some_and(|p| p.ambient)),
-                        background: true,
-                    };
+                    let record =
+                        Task {
+                            id: id.to_string(),
+                            run_id: task["run_id"].as_str().map(str::to_string).or_else(|| {
+                                previous.filter(|_| same).and_then(|p| p.run_id.clone())
+                            }),
+                            kind: match task["task_type"].as_str() {
+                                Some("local_bash") => "shell",
+                                Some("local_agent") => "agent",
+                                _ => "other",
+                            },
+                            description: task["description"].as_str().unwrap_or("").to_string(),
+                            state: "running".into(),
+                            started_at: previous
+                                .filter(|_| same)
+                                .map(|p| p.started_at.clone())
+                                .unwrap_or_else(now_iso),
+                            ended_at: None,
+                            ended: None,
+                            ambient: task["ambient"] == true
+                                || (same && previous.is_some_and(|p| p.ambient)),
+                            background: true,
+                            tool_call: task["tool_use_id"].as_str().map(str::to_string).or_else(
+                                || previous.filter(|_| same).and_then(|p| p.tool_call.clone()),
+                            ),
+                        };
                     self.native.insert(record.id.clone());
                     self.recent.retain(|t| t.id != record.id);
                     if !record.ambient {
@@ -143,6 +150,7 @@ impl Background {
                             ended: None,
                             ambient: false,
                             background: false,
+                            tool_call: message["tool_use_id"].as_str().map(str::to_string),
                         },
                     );
                 }
@@ -257,6 +265,34 @@ impl Background {
             })
             .collect();
         Some(json!({ "tasks": tasks }))
+    }
+
+    /// What runs in the background, when that is not what it last was: for
+    /// the client, which cannot tell from the tool calls. Those end as soon
+    /// as the work is started.
+    pub fn news(&mut self) -> Option<Value> {
+        let running = self.live.iter().filter_map(|id| self.known.get(id));
+        let running: Vec<Value> = running
+            .map(|t| {
+                json!({
+                    "id": t.id, "kind": t.kind, "description": t.description,
+                    "command": self.launches.get(&t.id).and_then(|l| l.0.clone()),
+                    "toolCallId": t.tool_call, "startedAt": t.started_at,
+                })
+            })
+            .collect();
+        (running != self.told).then(|| {
+            self.told.clone_from(&running);
+            Value::Array(running)
+        })
+    }
+
+    /// Claude Code exited, and what it ran in the background with it.
+    pub fn exited(&mut self) {
+        *self = Self {
+            told: std::mem::take(&mut self.told),
+            ..Self::default()
+        };
     }
 
     pub fn is_live(&self, task_id: &str) -> bool {
@@ -416,6 +452,27 @@ mod tests {
         assert!(!b.can_hibernate(true), "a follow-up cycle may start");
         assert!(!b.can_hibernate(false));
         assert_eq!(b.snapshot().unwrap()["tasks"][0]["command"], "sleep 60");
+    }
+
+    #[test]
+    fn news_is_what_runs_whenever_that_changes() {
+        let mut b = Background::default();
+        assert_eq!(b.news(), None, "nothing ran, nothing runs");
+        b.observe(&json!({ "subtype": "task_started", "task_id": "b1", "tool_use_id": "toolu_1" }));
+        assert_eq!(b.news(), None, "in the foreground its tool call says so");
+        let set = json!({ "subtype": "background_tasks_changed",
+            "tasks": [{ "task_id": "b1", "task_type": "local_bash", "description": "Serve" }] });
+        b.observe(&set);
+        let news = b.news().unwrap();
+        assert_eq!(news[0]["kind"], "shell");
+        assert_eq!(news[0]["toolCallId"], "toolu_1");
+        b.observe(&set);
+        assert_eq!(b.news(), None, "the same again");
+        b.note_launch(Some("npm run dev"), "running in background with ID: b1.");
+        assert_eq!(b.news().unwrap()[0]["command"], "npm run dev");
+        b.exited();
+        assert_eq!(b.news(), Some(json!([])), "it ended with Claude Code");
+        assert_eq!(b.news(), None);
     }
 
     #[test]
