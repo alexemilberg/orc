@@ -87,7 +87,7 @@ are listed in this file.
 | `DELETE /api/v1/sessions/{id}` | token | Ends the chat: stops the agent, cancels open work. `{ok: true, sessionId}` |
 | `POST /api/v1/sessions/{id}/done`, `DELETE .../done` | token | Rust-only: marks the chat done (the desktop calls it archived) or reopens it → `{session}`. Only a label: the agent keeps running, and a message reopens the chat. It calls off a scheduled end (`.../finish`): the two are exclusive. While set the view has `doneAt`, and `status` is `done` unless the agent is working or asking. An ended chat cannot be marked done (409 `SESSION_TERMINATED`) |
 | `POST /api/v1/sessions/{id}/finish`, `DELETE .../finish` | token | Rust-only: marks the chat done for good, or takes that back → `{session}`. It clears `doneAt`: the two are exclusive, so taking it back leaves an open chat. Nothing stops yet: the view gets `endsAt` (12 hours on; marking again keeps the first time) and `status` is `done` unless the agent is working or asking. Every minute the daemon ends chats whose `endsAt` has passed, as `DELETE /sessions/{id}` does (the agent stops, the worktree is cleaned up), also those that came due while it was down; a message or `DELETE` racing the sweeper wins. A message clears `endsAt`. An ended chat keeps `displayStatus` `Terminated` (the desktop shows Done). An ended chat cannot be finished (409 `SESSION_TERMINATED`) |
-| `GET /api/v1/sessions/{id}/conversation` | token | `ConversationSnapshotResponse`: turns, messages, activities (the whole conversation; no paging yet) |
+| `GET /api/v1/sessions/{id}/conversation` | token | `ConversationSnapshotResponse`: turns, messages, activities (the whole conversation; no paging yet). Rust-only `background`: the commands and agents that run on after the tool call that started them, `[{id, kind, description, command, toolCallId, startedAt}]` with `kind` `shell`, `agent` or `other` (Claude Code only; empty once its agent stops) |
 | `GET /api/v1/sessions/{id}/pr[?refresh=true]` | token | The pull requests attached to the chat → `{sessionId, prs, linkedPrs: [], problem?}`, as last read; see [Pull requests](#pull-requests). `refresh` first asks their hosts and attaches those opened from the chat's branch; what could not be asked is the `problem` (`{code, message}`), with `prs` as known before |
 | `POST /api/v1/sessions/{id}/pr`, `DELETE .../pr?url=` | token | Rust-only: attaches a pull request, `{pr}` being its link, `#12` (in the chat's repository) or `owner/name#12`, or detaches one → as `GET`. 400 `INVALID_PR_REFERENCE` or `PR_URL_UNSUPPORTED`, 404 `PR_NOT_FOUND` or `PR_NOT_ATTACHED`, 409 `NO_FORGE_REMOTE`, `FORGE_CLI_MISSING` or `FORGE_NOT_SIGNED_IN`, 502 `FORGE_FAILED` |
 | `GET /api/v1/sessions/{id}/workspace/files` | token | Rust-only: the files in the chat's folder, tracked or new, without those git ignores → `{files, filesTotal}`. `files` are paths relative to the folder, sorted; 100,000 at most, taken from the largest top-level folders so that the rest stay whole. 409 `WORKTREE_MISSING` without a worktree |
@@ -335,7 +335,9 @@ What the Claude driver does, in the shapes the Node `claude-agent-acp` adapter u
   notification) neither ends nor hangs a turn; a turn that goes idle without
   a result fails instead of staying "Working"; compaction is reported as
   `session_info_update` `_meta["orc/compaction"]` (started, completed with the
-  tokens it freed, failed), not reply text; `_ao/session/background_tasks`,
+  tokens it freed, failed), not reply text; what runs in the background is
+  reported the same way, in full whenever it changes, as
+  `_meta["orc/background"]`; `_ao/session/background_tasks`,
   `background_task_output`, `stop_background_task` and `can_hibernate`.
 
 Not carried over: steering (`_session/steering`) and the session-failure
@@ -370,6 +372,7 @@ ORC_CLAUDE_EXECUTABLE="$PWD/target/debug/fake-claude" npm start --prefix desktop
 It replays stream-json scenarios (`crates/orcd/fake-claude/scenarios`) by
 prompt: "permission" (a Write that asks first), "edit", "plan" (enters plan
 mode, then asks to leave it), "tasks", "background" (a background shell),
+"agents" (a plan, an edit, a background shell, a subagent and a command, until stopped),
 "compact", "notice" (a cycle of its own before the answer), "noresult",
 "slow", "fail", "exit", anything else
 thinks, reads README.md and echoes the prompt. With `CLAUDE_CONFIG_DIR` set it

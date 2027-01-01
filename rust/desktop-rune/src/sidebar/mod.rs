@@ -24,6 +24,7 @@ use crate::ui::Ui;
 use crate::wire::{LOCAL_DAEMON, SessionView, daemon_of, qualify};
 
 pub use actions::{chat_menu, set_archived, set_done};
+pub use pulls::{icon as pull_icon, line as pull_line};
 
 const EXPANDED: &str = "orc.sidebar.expanded-projects";
 const UNSEEN: &str = "orc.sidebar.unseen-chats";

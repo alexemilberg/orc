@@ -23,6 +23,13 @@ pub struct Message<'a> {
     pub placeholder: &'a str,
     /// Why it takes no message.
     pub disabled: Option<&'a str>,
+    pub over: Option<Over>,
+}
+
+/// Tabs that stand on the box, and over them what the open one shows.
+pub struct Over {
+    pub panel: Option<El>,
+    pub tabs: El,
 }
 
 /// Below this the column and its margins no longer fit: the box takes the pane's whole width, square and flush.
@@ -135,7 +142,11 @@ pub fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, m: Message) -> El {
     let (side, above) = if flush { (0.0, 0.0) } else { (24.0, 12.0) };
     let beside = |key: &str| el().key(key).animated_changes().animated_width(side, SETTLE);
     let space = |key: &str| el().key(key).animated_changes().animated_height(above, SETTLE);
-    let mut middle = col().grow(1.0).shrink().min_w(0.0).child(space("above")).child(field);
+    let mut middle = col().grow(1.0).shrink().min_w(0.0).child(space("above"));
+    if let Some(Over { panel, tabs }) = m.over {
+        middle = middle.children(panel.map(|p| p.fill(t.card).corners([radius, radius, 0.0, 0.0]))).child(tabs);
+    }
+    middle = middle.child(field);
     if let Some(e) = editor::error(app, ui, &key) {
         middle = middle.child(if flush { row().w_full().px(14.0).py(8.0).child(e) } else { row().w_full().pt(6.0).child(e) });
     }

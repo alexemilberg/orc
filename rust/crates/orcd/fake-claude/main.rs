@@ -33,6 +33,8 @@
 //! - contains "tasks": a task list (TaskCreate, TaskUpdate);
 //! - contains "background": starts a background shell (task events, its
 //!   output file in the temp directory); `stop_task` stops it;
+//! - contains "agents": a plan, an Edit and a background shell, then a
+//!   subagent and a command that run until interrupted (10 min max);
 //! - contains "compact": compacts the conversation (status, boundary);
 //! - contains "notice": first a cycle of Claude Code's own (a result from a
 //!   task notification), then the answer;
@@ -45,7 +47,7 @@
 //! Scenario lines are emitted as they are, with `{{session}}`, `{{cwd}}`,
 //! `{{prompt}}`, `{{uuid}}` and `{{resumed}}` ("(resumed) " in a resumed
 //! session) filled in. Lines with `"fake"` are directives (`ask`, `ticks`,
-//! `exit`); a line with `"fake_if": "allow"` or `"deny"` is emitted only when
+//! `hold`, `exit`); a line with `"fake_if": "allow"` or `"deny"` is emitted only when
 //! the last permission answer was that.
 //!
 //! With `CLAUDE_CONFIG_DIR` set it keeps a transcript there as Claude Code
@@ -85,6 +87,7 @@ const SCENARIOS: &[(&str, &str)] = &[
     ("plan", include_str!("scenarios/plan.jsonl")),
     ("tasks", include_str!("scenarios/tasks.jsonl")),
     ("background", include_str!("scenarios/background.jsonl")),
+    ("agents", include_str!("scenarios/agents.jsonl")),
     ("compact", include_str!("scenarios/compact.jsonl")),
     ("notice", include_str!("scenarios/notice.jsonl")),
     ("noresult", include_str!("scenarios/noresult.jsonl")),
@@ -532,6 +535,15 @@ async fn run(
                 }
                 break;
             }
+            Some("hold") => {
+                for _ in 0..12_000 {
+                    if fake.interrupted.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                break;
+            }
             Some("exit") => std::process::exit(3),
             Some("write") => {
                 let path = message["path"].as_str().unwrap_or("");
@@ -559,7 +571,10 @@ async fn run(
             }
         }
     }
-    if fake.interrupted.load(Ordering::SeqCst) || script.contains("\"ticks\"") {
+    if fake.interrupted.load(Ordering::SeqCst)
+        || script.contains("\"ticks\"")
+        || script.contains("\"hold\"")
+    {
         fake.send(&json!({
             "type": "result", "subtype": "error_during_execution", "is_error": false,
             "duration_ms": 10, "duration_api_ms": 0, "num_turns": 1, "stop_reason": null,

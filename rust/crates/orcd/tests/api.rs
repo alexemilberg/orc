@@ -3016,6 +3016,31 @@ async fn resolve_first_pending(d: &Daemon, sid: &str, decision: &str) -> Value {
     approval
 }
 
+/// A command started in the background ends as a tool call at once, so the
+/// conversation says by itself what still runs, for as long as it does.
+#[tokio::test]
+async fn background_work_is_listed_until_it_ends() {
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::start_in(home.path().join("orcd"), native_claude()).await;
+    let work = tempfile::tempdir().unwrap();
+    let project_id = project(&d, work.path(), "background").await;
+    let sid = spawn_chat(&d, &project_id, "start it in the background").await;
+    let conv = wait_for(&d, &sid, "the turn's end", |c| all_done(c, 1)).await;
+    let task = &conv["background"][0];
+    assert_eq!(task["kind"], "shell", "{conv:#}");
+    assert_eq!(task["command"], "sleep 60");
+    assert!(task["startedAt"].is_string());
+    let call = activities(&conv, "command")[0];
+    assert_eq!(call["status"], "completed");
+    assert_eq!(task["toolCallId"], call["detail"]["toolCallId"]);
+
+    // Claude Code crashes, and what it ran goes with it.
+    send(&d, &sid, "exit").await;
+    let conv = wait_for(&d, &sid, "the crash", |c| all_done(c, 2)).await;
+    assert_eq!(conv["background"], json!([]), "{conv:#}");
+    d.stop().await;
+}
+
 #[tokio::test]
 async fn the_native_driver_asks_questions_and_returns_the_answers() {
     let home = tempfile::tempdir().unwrap();

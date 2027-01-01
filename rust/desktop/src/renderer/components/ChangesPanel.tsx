@@ -3,6 +3,7 @@ import { CircleAlert, LoaderCircle } from "lucide-react";
 import type { GitCommit, SessionView, WorkspaceGit } from "../../shared/bridge";
 import { useCoalescedLoader } from "../hooks";
 import { api } from "../lib/api";
+import { pullsKey } from "../lib/pull-requests";
 import { baseLabel, gitErrorText, shortSha } from "../lib/workspace-git";
 import { feedTime } from "../lib/inspector";
 import type { InspectorSection } from "../lib/inspector-prefs";
@@ -29,7 +30,7 @@ export function ChangesPanel(props: ChangesProps) {
 	const { session, active, refreshKey, sections, onToggleSection } = props;
 	return (
 		<>
-			<PullRequests sessionId={session.id} active={active} refreshKey={refreshKey} open={sections.pulls} onToggle={() => onToggleSection("pulls")} />
+			<PullRequests sessionId={session.id} active={active} refreshKey={pullsKey(session, refreshKey)} open={sections.pulls} onToggle={() => onToggleSection("pulls")} />
 			<GitChanges {...props} />
 		</>
 	);
