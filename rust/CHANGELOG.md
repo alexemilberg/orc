@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.56.0](https://github.com/alexemilberg/orc/compare/orc-v0.55.1...orc-v0.56.0) (2027-01-01)
+
+
+### Features
+
+* switch fast mode from a conversation's message box ([ef64bd7](https://github.com/alexemilberg/orc/commit/ef64bd7245ad610db7c12e023218270f2a023226))
+* switch fast mode from a conversation's message box ([4a5487a](https://github.com/alexemilberg/orc/commit/4a5487a4bf6f8b8ea4de69d4fb419193fbcf4282))
+
 ## [0.55.1](https://github.com/alexemilberg/orc/compare/orc-v0.55.0...orc-v0.55.1) (2027-01-01)
 
 
