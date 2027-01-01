@@ -129,16 +129,17 @@ pub fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, m: Message) -> El {
 
     let radius = if flush { 0.0 } else { RADIUS_LG };
     // The fill apart from the box, so that its corners ease and its size still follows the window at once.
+    // Behind the box rather than in it: Rune paints a box's focus ring under its children.
     let back = el().key("back").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.card).radius(radius).animated_changes().motion(CORNERS).frame_motion(Anim::INSTANT);
     let body = col()
         .w_full()
         .gap(4.0)
         .padding(8.0)
         .radius(radius)
-        .child(back)
         .children(attachments::tiles(app, ui, &key))
         .child(text)
         .child(row().w_full().h(28.0).gap(8.0).center_y().justify_between().child(left).child(right));
+    let field = col().w_full().child(back).child(editor::frame(app, ui, &key, closed || sending, body));
     let (side, above) = if flush { (0.0, 0.0) } else { (24.0, 12.0) };
     let beside = |key: &str| el().key(key).animated_changes().animated_width(side, SETTLE);
     let space = |key: &str| el().key(key).animated_changes().animated_height(above, SETTLE);
@@ -146,7 +147,7 @@ pub fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, m: Message) -> El {
     if let Some(Over { panel, tabs }) = m.over {
         middle = middle.children(panel.map(|p| p.fill(t.card).corners([radius, radius, 0.0, 0.0]))).child(tabs);
     }
-    middle = middle.child(editor::frame(app, ui, &key, closed || sending, body));
+    middle = middle.child(field);
     if let Some(e) = editor::error(app, ui, &key) {
         middle = middle.child(if flush { row().w_full().px(14.0).py(8.0).child(e) } else { row().w_full().pt(6.0).child(e) });
     }
