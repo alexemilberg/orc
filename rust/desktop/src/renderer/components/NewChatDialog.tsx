@@ -8,7 +8,7 @@ import { getBridge } from "../bridge";
 import { anotherDialogOpen } from "../lib/dialogs";
 import { matchScore, pickerOrder } from "../lib/palette";
 import { isNewChatShortcut } from "../lib/shortcuts";
-import { COMMAND_SURFACE, CommandList, type CommandItem } from "./CommandList";
+import { COMMAND_SURFACE, CommandList, CommandOverlay, type CommandItem } from "./CommandList";
 import { NewChatComposer } from "./NewChatComposer";
 
 // Open from anywhere: Ctrl+N (Cmd+N). Each opening starts again at the
@@ -155,6 +155,7 @@ export function NewChatHost({
 			{project ? (
 				<DialogContent
 					key="write"
+					overlay={<CommandOverlay />}
 					showCloseButton={false}
 					// The same surface as the project list and Cmd+K. Not clipped, so the slash menu can hang below.
 					className={cn(COMMAND_SURFACE, "overflow-visible")}
@@ -203,7 +204,7 @@ export function NewChatHost({
 					/>
 				</DialogContent>
 			) : (
-				<DialogContent key="pick" showCloseButton={false} className={COMMAND_SURFACE}>
+				<DialogContent key="pick" overlay={<CommandOverlay />} showCloseButton={false} className={COMMAND_SURFACE}>
 					<DialogTitle className="sr-only">New chat: choose a project</DialogTitle>
 					<DialogDescription className="sr-only">Pick the project the new chat works in.</DialogDescription>
 					<CommandList

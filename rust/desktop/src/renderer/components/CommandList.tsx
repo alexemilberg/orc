@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Search, type LucideIcon } from "lucide-react";
+import { DialogOverlay } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import type { SessionView } from "../../shared/bridge";
 import { keepActive } from "../lib/palette";
@@ -8,7 +9,7 @@ import { SessionGlyph } from "./SessionStatus";
 /**
  * The Cmd+K surface (DESIGN.md), for DialogContent: glass over the app, and no
  * animation, since it opens by keyboard many times a day. Shared by the
- * command palette and the new-chat project picker.
+ * command palette and the new-chat dialog. Goes with `CommandOverlay`.
  */
 export const COMMAND_SURFACE = cn(
 	"top-(--size-command-palette-top) w-[min(var(--size-command-palette),calc(100vw-2rem))] max-w-none translate-y-0 gap-0 overflow-hidden p-0",
@@ -16,6 +17,15 @@ export const COMMAND_SURFACE = cn(
 	"[@media(prefers-reduced-transparency:reduce)]:bg-overlay [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none",
 	"data-[state=open]:animate-none data-[state=closed]:animate-none",
 );
+
+/**
+ * The scrim behind `COMMAND_SURFACE`, there at once like the surface: the glass
+ * shows it, so a scrim that fades in would change the surface's own colour as it opens.
+ */
+export function CommandOverlay() {
+	// Important: `cn` keeps the overlay's own animation too, and that one comes later in the stylesheet.
+	return <DialogOverlay className="animate-none!" />;
+}
 
 export interface CommandItem {
 	/** Stable across refreshes, so the highlighted row stays put. */
