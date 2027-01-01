@@ -1,4 +1,4 @@
-import type { ApiErrorBody, PullRequest, SessionPull } from "../../shared/bridge";
+import type { ApiErrorBody, PullRequest, SessionPull, SessionView } from "../../shared/bridge";
 
 /** Wording and state for pull requests in the rail and the sidebar, the same for every code host. */
 
@@ -69,6 +69,11 @@ export function pullLine(pr: SessionPull): string {
 export function pullNames(prs: PullRequest[]): string[] {
 	const several = new Set(prs.map((pr) => `${pr.host}/${pr.repo}`)).size > 1;
 	return prs.map((pr) => `${several ? pr.repo : ""}#${pr.number}`);
+}
+
+/** When to read a chat's pull requests again: after the agent's work (`workKey`), and when one is attached or detached elsewhere. */
+export function pullsKey(session: Pick<SessionView, "prs">, workKey: string): string {
+	return [workKey, ...(session.prs ?? []).map((pr) => pr.url)].join(" ");
 }
 
 export function pullErrorText(error: ApiErrorBody): string {

@@ -104,7 +104,8 @@ struct Asked {
 }
 
 /// The daemon asks a code host only when a client wants it to, so while the sidebar shows, its chats
-/// are asked about in turn. What changed arrives as a session event.
+/// are asked about in turn; while it is hidden, only the chat on the page, whose message box tells of them.
+/// What changed arrives as a session event.
 #[derive(Default)]
 pub struct Refresh {
     asked: HashMap<String, Asked>,
@@ -142,16 +143,17 @@ fn gap(s: &SessionView, last: &Asked) -> Duration {
 /// Asks about what is due, one chat at a time on each daemon, so a long list is no burst.
 pub fn refresh(app: &mut App) {
     app.sidebar.pulls.note_stopped(&app.data.sessions);
-    if !(app.sidebar.visible && app.mode == Mode::Code && super::on_screen(app)) {
+    if !(app.sidebar.visible && app.mode == Mode::Code) {
         return;
     }
+    let all = super::on_screen(app);
     let ready: Vec<String> = app.data.daemons().iter().filter(|d| d.state.is_ready()).map(|d| d.id.clone()).collect();
     for daemon in ready {
         if app.sidebar.pulls.running.contains(&daemon) {
             continue;
         }
         let selected = app.page_chat();
-        let mine = app.data.sessions.iter().filter(|s| daemon_of(&s.id) == daemon && !s.is_plain() && chats::listed(s, selected));
+        let mine = app.data.sessions.iter().filter(|s| daemon_of(&s.id) == daemon && !s.is_plain() && if all { chats::listed(s, selected) } else { selected == Some(s.id.as_str()) });
         let Some((id, status)) = app.sidebar.pulls.next(mine, Instant::now()).map(|s| (s.id.clone(), s.status.clone())) else { continue };
         // Noted first: one that fails waits its turn like the others.
         app.sidebar.pulls.asked.insert(id.clone(), Asked { at: Instant::now(), status, stopped: false });

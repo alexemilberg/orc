@@ -15,27 +15,19 @@ import { Empty, Section } from "./RailSection";
 const REFRESH_GAP_MS = 15_000;
 const POLL_MS = 60_000;
 
+type Pulls = ReturnType<typeof usePullRequests>;
 
 /**
- * The chat's pull requests. The daemon attaches those opened from the chat's
- * branch when it is asked to refresh; others are attached here by link or
- * number. What it knew comes first, then what the hosts say now.
+ * Reads the chat's pull requests: what the daemon knew comes first, then what
+ * the hosts say now.
  */
-export function PullRequests({
-	sessionId,
-	active,
-	refreshKey,
-	open,
-	onToggle,
-}: {
-	sessionId: string;
-	/** False while the rail is hidden: the hosts are left alone until it shows. */
-	active: boolean;
+export function usePullRequests(
+	sessionId: string,
+	/** False while they are hidden: the hosts are left alone until they show. */
+	active: boolean,
 	/** Changes when the agent may have opened or pushed to one. */
-	refreshKey: string;
-	open: boolean;
-	onToggle: () => void;
-}) {
+	refreshKey: string,
+) {
 	const [data, setData] = useState<SessionPullRequests | null>(null);
 	// Kept apart, so that reading what is stored does not clear what the hosts or a detach answered.
 	const [storedError, setStoredError] = useState<string | null>(null);
@@ -43,7 +35,6 @@ export function PullRequests({
 	const [detachError, setDetachError] = useState<{ url: string; message: string } | null>(null);
 	const [refreshed, setRefreshed] = useState(false);
 	const [detaching, setDetaching] = useState<string | null>(null);
-	const [attaching, setAttaching] = useState(false);
 	// Counts attaches and detaches: a refresh that began before one would bring back the old list.
 	const changes = useRef(0);
 
@@ -100,16 +91,41 @@ export function PullRequests({
 		setDetaching(null);
 	};
 
+	const attach = (pr: string) => change(api.attachPullRequest(sessionId, pr));
+
 	const prs = data?.prs ?? [];
-	const names = pullNames(prs);
 	const notDetached = prs.some((pr) => pr.url === detachError?.url) ? detachError?.message : undefined;
 	const problem = notDetached ?? hostsError ?? storedError ?? data?.problem?.message;
+	return { loaded: data !== null, prs, problem, refreshed, detaching: detaching !== null, attach, detach };
+}
+
+/**
+ * The chat's pull requests, as a section of the rail. The daemon attaches those
+ * opened from the chat's branch when it is asked to refresh; others are
+ * attached here by link or number.
+ */
+export function PullRequests({
+	sessionId,
+	active,
+	refreshKey,
+	open,
+	onToggle,
+}: {
+	sessionId: string;
+	/** False while the rail is hidden. */
+	active: boolean;
+	refreshKey: string;
+	open: boolean;
+	onToggle: () => void;
+}) {
+	const pulls = usePullRequests(sessionId, active, refreshKey);
+	const [attaching, setAttaching] = useState(false);
 	return (
 		<Section
 			title="Pull requests"
-			meta={prs.length ? String(prs.length) : undefined}
+			meta={pulls.prs.length ? String(pulls.prs.length) : undefined}
 			action={
-				data ? (
+				pulls.loaded ? (
 					<Button
 						variant="quiet"
 						size="icon-xs"
@@ -129,11 +145,21 @@ export function PullRequests({
 			open={open}
 			onToggle={onToggle}
 		>
-			{attaching ? <AttachForm onAttach={(pr) => change(api.attachPullRequest(sessionId, pr))} onClose={() => setAttaching(false)} /> : null}
+			{attaching ? <AttachForm onAttach={pulls.attach} onClose={() => setAttaching(false)} /> : null}
+			<PullList pulls={pulls} />
+		</Section>
+	);
+}
+
+/** The pull requests, or why there are none to show. */
+export function PullList({ pulls: { prs, problem, refreshed, detaching, detach } }: { pulls: Pulls }) {
+	const names = pullNames(prs);
+	return (
+		<>
 			{prs.length > 0 ? (
 				<ul className="-mx-3 my-0 flex list-none flex-col p-0">
 					{prs.map((pr, i) => (
-						<PullRow key={pr.url} pr={pr} name={names[i]} detaching={detaching !== null} onDetach={() => void detach(pr.url)} />
+						<PullRow key={pr.url} pr={pr} name={names[i]} detaching={detaching} onDetach={() => void detach(pr.url)} />
 					))}
 				</ul>
 			) : problem ? null : refreshed ? (
@@ -150,7 +176,7 @@ export function PullRequests({
 					<span className="min-w-0 break-words">{problem}</span>
 				</p>
 			) : null}
-		</Section>
+		</>
 	);
 }
 

@@ -30,7 +30,7 @@ pub use self::{
     choices::{HARNESSES, harness_name, plain_chat_name},
     dialog::{NewChat, open_new_chat},
     marks::agent_mark,
-    message::{Message, message_box},
+    message::{Message, Over, message_box},
     new_chat::{new_chat, start_chat},
     pickers::{effort_picker, plain_model_picker},
     plain::{plain_daemon, plain_home, set_plain_daemon},

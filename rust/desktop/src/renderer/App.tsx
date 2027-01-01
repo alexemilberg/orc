@@ -88,7 +88,10 @@ export function App() {
 	const pageVisible = usePageVisible();
 	const unseenChats = useUnseenChats(allSessions, pageVisible && (view.kind === "session" || view.kind === "plain") ? view.id : null);
 	const sidebarCode = useMemo(() => sidebarChats(codeSessions, view.kind === "session" ? view.id : null), [codeSessions, view]);
-	usePullRefresh(sidebarCode, pageVisible && mode === "code" && (sidebar.open || peek.shown));
+	// With the sidebar hidden, only the chat on the page, whose message box tells of them.
+	const sidebarShown = sidebar.open || peek.shown;
+	const pullChats = useMemo(() => (sidebarShown ? sidebarCode : sidebarCode.filter((s) => view.kind === "session" && s.id === view.id)), [sidebarShown, sidebarCode, view]);
+	usePullRefresh(pullChats, pageVisible && mode === "code");
 	// Here too: the board's stored ideas are tidied whether or not it is open.
 	usePruneIdeas(allSessions);
 	const session = view.kind === "session" ? sessions.find((s) => s.id === view.id) : undefined;
