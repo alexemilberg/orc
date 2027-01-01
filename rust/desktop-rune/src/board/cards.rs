@@ -193,19 +193,27 @@ fn closed_idea(app: &App, t: &Theme, card: Card) -> El {
     frame.build(t).on_press(move |app: &mut App, tx: &mut Tx| dialog::edit_idea(app, &edit, tx))
 }
 
-/// A chat marked done or archived: press it to open the chat.
+/// A chat marked done or archived: press it to open the chat. One marked done can be cleaned up now, before its time.
 fn closed_chat(app: &App, t: &Theme, card: Card, s: &SessionView, now: i64) -> El {
     let (title, id) = (card.title(), s.id.clone());
     let back = move |app: &mut App, tx: &mut Tx| reopen_chat(app, &id, tx);
-    let (status, undo) = match &s.ends_at {
+    let (status, actions) = match &s.ends_at {
         Some(at) => {
             let undo = action(t, format!("undo-{}", s.id), &icons::UNDO_2, "Undo done (back to Started)", format!("Undo done: {title}"), back);
-            (format!("Ends {}", time::ends_at_label(at, now)), undo)
+            let gone = s.id.clone();
+            let clean_up = icon_button(&icons::TRASH_2, "Clean up now (ends the chat and removes its worktree)")
+                .variant(Variant::DestructiveGhost)
+                .size(Size::Xs)
+                .on_press(move |app: &mut App, tx: &mut Tx| sidebar::end_now(app, &gone, tx))
+                .build(t)
+                .label(format!("Clean up now: {title}"))
+                .key(format!("clean-up-{}", s.id));
+            (format!("Ends {}", time::ends_at_label(at, now)), vec![undo, clean_up])
         }
         None => {
             let undo = action(t, format!("undo-{}", s.id), &icons::ARCHIVE_RESTORE, "Unarchive (back to Started)", format!("Unarchive: {title}"), back);
-            ("Archived".into(), undo)
+            ("Archived".into(), vec![undo])
         }
     };
-    Frame { label: title.clone(), title, closed: true, place: card_place(app, t, card), status: Some(words(t, status)), actions: vec![undo], ..Frame::default() }.build(t)
+    Frame { label: title.clone(), title, closed: true, place: card_place(app, t, card), status: Some(words(t, status)), actions, ..Frame::default() }.build(t)
 }
