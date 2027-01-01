@@ -23,6 +23,7 @@ use crate::auth::{self, Auth};
 use crate::bots::{self, Bots};
 use crate::envelope::ApiError;
 use crate::events;
+use crate::preferences;
 use crate::projects::{self, Projects};
 use crate::pull_requests::{self, PullRequests};
 use crate::schedules::{self, Schedules};
@@ -48,8 +49,8 @@ pub struct DaemonInfo {
 }
 
 /// `DaemonInfo::features`: `POST /sessions` takes the first message's images and files.
-/// `bots`: there is a `/bots`.
-pub const FEATURES: &[&str] = &["firstMessageAttachments", "bots", "botHarness"];
+/// `bots`: there is a `/bots`. `settings`: there is a `/settings`, and projects have settings.
+pub const FEATURES: &[&str] = &["firstMessageAttachments", "bots", "botHarness", "settings"];
 
 /// Becomes `true` when the daemon starts shutting down. Long-lived responses
 /// (the event stream) end on it, so they do not hold the shutdown open.
@@ -173,6 +174,10 @@ pub fn build(
     let api = Router::new()
         .route("/daemon", get(daemon_info))
         .route(
+            "/settings",
+            get(preferences::get_handler).patch(preferences::patch_handler),
+        )
+        .route(
             "/projects",
             get(projects::list_handler).post(projects::add_handler),
         )
@@ -188,7 +193,9 @@ pub fn build(
         .route("/fs/dirs", get(fs_dirs::handler))
         .route(
             "/projects/{id}",
-            get(projects::get_handler).delete(sessions::remove_project_handler),
+            get(projects::get_handler)
+                .patch(projects::patch_handler)
+                .delete(sessions::remove_project_handler),
         )
         .route(
             "/sessions",

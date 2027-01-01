@@ -11,6 +11,7 @@ pub mod bots;
 pub mod conversation;
 pub mod device_tokens;
 mod migrations;
+pub mod preferences;
 pub mod pull_requests;
 pub mod schedules;
 pub mod sessions;
