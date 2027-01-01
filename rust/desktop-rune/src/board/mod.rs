@@ -3,6 +3,7 @@
 //! chat's own buttons do: Done marks it done, Won't do archives it, Started takes either back.
 
 mod cards;
+mod clean_up;
 mod dialog;
 mod ideas;
 mod lanes;
@@ -39,6 +40,7 @@ pub struct State {
     dragged: Option<String>,
     drop: Option<Drop>,
     dialog: Option<dialog::IdeaDialog>,
+    clean_up: Option<clean_up::CleanUp>,
     /// The project a new idea starts with: the one picked for the last new idea.
     last_project: Option<String>,
     /// Ideas whose chat is being started, and why the last try of others failed.
@@ -62,11 +64,12 @@ pub const FEATURE: Feature = Feature {
     },
     navigated: |app, _| {
         let s = &mut app.board;
-        (s.dragged, s.drop, s.dialog) = (None, None, None);
+        (s.dragged, s.drop, s.dialog, s.clean_up) = (None, None, None, None);
     },
     overlays: |app, _, ui| {
         if ui.is_main() {
             dialog::show(app, ui);
+            clean_up::show(app, ui);
         }
     },
     ..Feature::NONE

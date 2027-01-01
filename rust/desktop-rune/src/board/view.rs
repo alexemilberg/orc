@@ -4,7 +4,7 @@ use rune::{Align, Cx, DragPayload, El, Icon, PayloadHover, PointerEvent, ScrollS
 
 use super::ideas::Lane;
 use super::lanes::{Card, lanes};
-use super::{Drop, card, cards, dialog, move_to, time, toggle_wont_do};
+use super::{Drop, card, cards, clean_up, dialog, move_to, time, toggle_wont_do};
 use crate::app::App;
 use crate::icons;
 use crate::theme::{CONTROL, LABEL, RADIUS_LG, Theme, weight};
@@ -202,6 +202,7 @@ fn lane(app: &App, ui: &mut Ui, lane: Lane, held: &[Card], now: i64) -> El {
         list.push(draggable(app, e, *c));
     }
     let fold = (lane == Lane::WontDo).then_some((app.board.wont_do_open, if chat { "Drop to archive" } else { "Drop to set aside" }));
-    let tray = Tray { lane, count: held.len(), targeted, action: None, fold }.build(&t, list);
+    let action = if lane == Lane::Done { clean_up::lane_button(&t, held) } else { None };
+    let tray = Tray { lane, count: held.len(), targeted, action, fold }.build(&t, list);
     drops(tray, lane, move |_| Drop { lane, before: None })
 }
