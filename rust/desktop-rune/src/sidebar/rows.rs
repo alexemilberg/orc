@@ -102,28 +102,32 @@ fn whole(app: &App, ui: &mut Ui, s: &SessionView, look: &Look, button: El) -> El
 fn row_actions(t: &Theme, s: &SessionView, tint: Option<Tint>) -> Vec<El> {
     let (title, plain) = (s.title(), s.is_plain());
     let ends = s.ends_at.as_deref().filter(|e| !e.is_empty());
-    let build = |icon, label: String, help: String, name: &str, act: fn(&mut App, &str, &mut Tx)| {
+    // Archive lights up yellow and Done green; taking either back stays plain.
+    let build = |icon, label: String, help: String, name: &str, lit: Option<Tint>, act: fn(&mut App, &str, &mut Tx)| {
         let id = s.id.clone();
         let mut b = icon_button(icon, label).size(Size::Xs).help(help).on_press(move |app: &mut App, tx: &mut Tx| act(app, &id, tx));
         if let Some(c) = tint {
             b = b.ink(c.text);
         }
+        if let Some(c) = lit {
+            b = b.lit(c.over(tint));
+        }
         b.build(t).key(format!("{name}/{}", s.id))
     };
     let archive = if chats::is_set(&s.done_at) {
-        build(&icons::ARCHIVE_RESTORE, format!("Unarchive {title}"), "Unarchive".into(), "unarchive", |app, id, tx| actions::set_archived(app, id, false, tx))
+        build(&icons::ARCHIVE_RESTORE, format!("Unarchive {title}"), "Unarchive".into(), "unarchive", None, |app, id, tx| actions::set_archived(app, id, false, tx))
     } else {
         let help = if plain { "Archive" } else { "Archive (keeps the worktree)" };
-        build(&icons::ARCHIVE, format!("Archive {title}"), help.into(), "archive", |app, id, tx| actions::set_archived(app, id, true, tx))
+        build(&icons::ARCHIVE, format!("Archive {title}"), help.into(), "archive", Some(t.tint_asking), |app, id, tx| actions::set_archived(app, id, true, tx))
     };
     match ends {
         Some(at) => {
             let help = format!("Undo done (it would end {})", chats::ends_label(at, chats::now_ms()));
-            vec![build(&icons::UNDO_2, format!("Undo done: {title}"), help, "undo", |app, id, tx| actions::set_done(app, id, false, tx))]
+            vec![build(&icons::UNDO_2, format!("Undo done: {title}"), help, "undo", None, |app, id, tx| actions::set_done(app, id, false, tx))]
         }
         None => {
             let help = if plain { "Done (ends the chat later)" } else { "Done (ends the chat and removes the worktree later)" };
-            vec![archive, build(&icons::CIRCLE_CHECK, format!("Mark {title} as done"), help.into(), "done", |app, id, tx| actions::set_done(app, id, true, tx))]
+            vec![archive, build(&icons::CIRCLE_CHECK, format!("Mark {title} as done"), help.into(), "done", Some(t.tint_ready), |app, id, tx| actions::set_done(app, id, true, tx))]
         }
     }
 }

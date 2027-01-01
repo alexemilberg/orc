@@ -9,7 +9,7 @@ use rune_kit::{Dialog, Loader, Menu, MenuItem, ScrollBar, ScrollBarStyle};
 
 use crate::app::{App, MAIN_WINDOW, Notice};
 use crate::icons;
-use crate::theme::{BODY, CAPTION, CONTROL, LABEL, RADIUS, RADIUS_SM, SUBTITLE, Theme, weight};
+use crate::theme::{BODY, CAPTION, CONTROL, LABEL, RADIUS, RADIUS_SM, SUBTITLE, Theme, Tint, weight};
 use crate::wire::SessionView;
 
 /// Handed to every view: the theme, and the layer dialogs and menus draw on.
@@ -104,6 +104,7 @@ pub struct Btn {
     pill: bool,
     help: Option<String>,
     ink: Option<Color>,
+    lit: Option<Tint>,
     press: Option<Box<dyn FnOnce(El) -> El>>,
 }
 
@@ -122,6 +123,7 @@ pub fn button(label: impl Into<String>, variant: Variant) -> Btn {
         pill: false,
         help: None,
         ink: None,
+        lit: None,
         press: None,
     }
 }
@@ -176,6 +178,11 @@ impl Btn {
         self.ink = Some(c);
         self
     }
+    /// Under the pointer it takes this fill, and its icon the fill's text colour.
+    pub fn lit(mut self, c: Tint) -> Self {
+        self.lit = Some(c);
+        self
+    }
     pub fn on_press<M: 'static>(mut self, handler: impl IntoPressHandler<M> + 'static) -> Self {
         self.press = Some(Box::new(move |e| e.on_press(handler)));
         self
@@ -198,6 +205,7 @@ impl Btn {
             Variant::Quiet => (None, if self.on { t.text } else { t.muted }, t.hover, t.active),
             Variant::DestructiveGhost => (None, t.muted, red.alpha(0.12), red.alpha(0.20)),
         };
+        let (hover, press) = self.lit.map_or((hover, press), |c| (c.fill, c.hover));
         let ink = self.ink.unwrap_or(ink);
         let mut b = row()
             .role("button")
@@ -221,7 +229,11 @@ impl Btn {
         if let Some(e) = self.lead {
             b = b.child(e);
         } else if let Some(i) = self.icon {
-            b = b.child(glyph(i, mark, ink));
+            let mark = glyph(i, mark, ink);
+            b = match self.lit {
+                Some(c) => b.hover_group_pointer().child(mark.group_color(c.text)),
+                None => b.child(mark),
+            };
         }
         if !self.icon_only {
             b = b.child(label(self.label, font, ink).truncate().shrink());

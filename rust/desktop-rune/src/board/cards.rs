@@ -148,14 +148,15 @@ fn waiting(app: &App, t: &Theme, card: Card) -> El {
 /// An open chat: press it to open the chat; Done marks it done.
 fn open_chat(app: &App, t: &Theme, card: Card, s: &SessionView) -> El {
     let (title, id) = (card.title(), s.id.clone());
-    let help = "Done (ends the chat and removes the worktree later)";
+    let done = icon_button(&icons::CIRCLE_CHECK, "Done (ends the chat and removes the worktree later)")
+        .size(Size::Xs)
+        .lit(t.tint_ready)
+        .on_press(move |app: &mut App, tx: &mut Tx| sidebar::set_done(app, &id, true, tx));
     Frame {
         label: format!("Open chat: {title}"),
         place: card_place(app, t, card),
         status: Some(row().gap(6.0).center_y().child(ui::session_glyph(t, s, None)).child(words(t, s.status_text()))),
-        actions: vec![action(t, format!("done-{id}"), &icons::CIRCLE_CHECK, help, format!("Mark done: {title}"), {
-            move |app, tx| sidebar::set_done(app, &id, true, tx)
-        })],
+        actions: vec![done.build(t).label(format!("Mark done: {title}")).key(format!("done-{}", s.id))],
         title,
         ..Frame::default()
     }
