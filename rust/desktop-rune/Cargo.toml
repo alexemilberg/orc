@@ -1,0 +1,43 @@
+# orc's desktop app on Rune (https://github.com/anomalyco/rune).
+# Its own workspace, so the daemon's build and CI never pull Rune in.
+[workspace]
+
+[package]
+name = "orc-rune"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "f99fdb1c4e383c1b7ab2674b01d3658fdec36f57", features = ["tooling", "woff2", "native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f99fdb1c4e383c1b7ab2674b01d3658fdec36f57", features = ["markdown"] }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "f99fdb1c4e383c1b7ab2674b01d3658fdec36f57" }
+rune-i18n = { git = "https://github.com/anomalyco/rune", rev = "f99fdb1c4e383c1b7ab2674b01d3658fdec36f57" }
+# Both are in the daemon's build too.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system"] }
+ring = "0.17"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+# Only to ask where the pointer is (`platform/pointer.rs`): `rune` has no call for it.
+[target.'cfg(windows)'.dependencies]
+rune-host = { git = "https://github.com/anomalyco/rune", rev = "f99fdb1c4e383c1b7ab2674b01d3658fdec36f57", default-features = false }
+
+[target.'cfg(windows)'.build-dependencies]
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "f99fdb1c4e383c1b7ab2674b01d3658fdec36f57", default-features = false, features = ["win-resources"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+strip = true
+
+# Full debug info for Rune alone takes over 10 GB.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

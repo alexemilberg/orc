@@ -971,6 +971,10 @@ npm run make        # out/make/orc-<version>-windows-x64-setup.exe on Windows,
 A local build does not update itself unless `ORC_RELEASE_REPO=<owner>/<repo>` is
 set for `npm run make` (see Updates).
 
+**The Rune app.** Each release also publishes the trial port in `desktop-rune`, with the same
+version, as a release of its own tagged `orc-rune-v<version>`. Each app updates only from its own
+releases; see [its README](desktop-rune/README.md#releases).
+
 **Updates.** An installed orc updates itself (Windows from 0.2.0, the Linux
 AppImage from its first release; `desktop/src/main/updater.ts`,
 electron-updater). GitHub's "Latest" release belongs to the fork's own desktop
