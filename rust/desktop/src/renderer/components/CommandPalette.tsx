@@ -30,7 +30,7 @@ import { setThemeMode } from "../lib/theme";
 import { openChatInNewWindow } from "./ChatContextMenu";
 import { openScheduleDialog } from "./ScheduleDialog";
 import { archiveChat, EndChatDialog, setChatFinished, unarchiveChat } from "./EndChat";
-import { COMMAND_SURFACE, CommandList, type CommandItem } from "./CommandList";
+import { COMMAND_SURFACE, CommandList, CommandOverlay, type CommandItem } from "./CommandList";
 import { sessionTitle } from "./SessionStatus";
 import { openSettings } from "./SettingsDialog";
 import { useSidebar } from "./SidebarToggle";
@@ -101,7 +101,7 @@ export function CommandPalette({
 	return (
 		<>
 			<Dialog open={open} onOpenChange={changeOpen}>
-				<DialogContent showCloseButton={false} className={COMMAND_SURFACE}>
+				<DialogContent overlay={<CommandOverlay />} showCloseButton={false} className={COMMAND_SURFACE}>
 					<DialogTitle className="sr-only">Command palette</DialogTitle>
 					<DialogDescription className="sr-only">Find a chat or project, or run an action.</DialogDescription>
 					<CommandList
