@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.55.0](https://github.com/alexemilberg/orc/compare/orc-v0.54.0...orc-v0.55.0) (2027-01-01)
+
+
+### Features
+
+* create a project, or make an opened folder a Git repository ([13b5bbe](https://github.com/alexemilberg/orc/commit/13b5bbe5da34c5839397e05092b6f1290f410ded))
+* create a project, or make an opened folder a Git repository ([ca1059e](https://github.com/alexemilberg/orc/commit/ca1059eae9a9b0d6d3a5c0250aefd78c2d5a7e6f))
+
 ## [0.54.0](https://github.com/alexemilberg/orc/compare/orc-v0.53.2...orc-v0.54.0) (2027-01-01)
 
 
