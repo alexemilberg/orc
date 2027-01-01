@@ -79,6 +79,7 @@ are listed in this file.
 | `POST /api/v1/projects/clone/prepare` | token | `CloneProjectInput` → `{path, remoteUrl, preparationId}`: clones without registering |
 | `POST /api/v1/projects/clone/prepare/stream` | token | The same as SSE: `data: {"progress": {phase, attempt, percent}}` frames, then one `{"result": …}` or `{"error": …}` |
 | `POST /api/v1/projects/clone/cleanup` | token | `{path, preparationId, keepCheckout}` → 204: removes an unregistered prepared clone, or keeps it and drops orc's claim |
+| `POST /api/v1/projects/initialize` | token | `{path, create}` → `{path}`: makes a folder a Git repository with a first commit, without registering it. See [Starting a project](#starting-a-project) |
 | `GET /api/v1/fs/dirs[?path=]` | token | `{path, parent, entries: [{name, path, gitRepo}], truncated}`: the subfolders of a folder on the daemon's machine (home by default), without dotted names, at most 500 |
 | `GET /api/v1/projects/{id}` | token | `{status: "ok", project}`. Rust-only: `project.settings`, and `defaultAgent` in the list where one is set |
 | `PATCH /api/v1/projects/{id}` | token | Rust-only: `{settings: {baseBranch?, agent?, setupCommand?, copyFiles?}}`, the fields to change (empty for the default) → `{project}`. See [Worktrees](#worktrees). 400 `INVALID_SETTING` or `BRANCH_NOT_FOUND` |
@@ -169,6 +170,28 @@ HEAD names one) are worked out when read. Error codes match too:
 `details.existingProjectId` and `suggestedProjectId`), `PROJECT_NOT_FOUND`,
 `INVALID_JSON`. Not supported yet, answered with `NOT_SUPPORTED`: workspace
 projects (`asWorkspace`) and per-project `config`.
+
+### Starting a project
+
+`POST /projects/initialize` makes a folder one that `POST /projects` takes, with
+the Go daemon's route, shapes and error codes (not its `createId`):
+
+- It runs `git init` unless the folder is a repository without commits, then
+  commits everything `.gitignore` does not leave out, as an empty commit in an
+  empty folder. `create: true` makes the folder first, and its missing parents;
+  one that exists is a 409 (`PATH_EXISTS`).
+- The commit is made in the user's name and on their `init.defaultBranch` where
+  Git is set up with them, otherwise as `orc` and on `main`. It is not signed.
+- Refused: the folders a clone refuses (`PROJECT_SETUP_PATH_UNSAFE`), a
+  repository that has commits (409 `PROJECT_ALREADY_INITIALIZED`), is bare
+  (`PROJECT_BARE_REPOSITORY`) or that Git cannot read (`UNSUPPORTED_GIT_REPO`),
+  and a folder with repositories inside (`PROJECT_NESTED_GIT_REPOSITORY`).
+- When a step fails (`GIT_INIT_FAILED`, `GIT_ADD_FAILED`,
+  `INITIAL_COMMIT_FAILED`), the `.git` or the folder made for it is removed.
+
+The app calls it from Create a project, and offers it when a folder opened as a
+project answers `NOT_A_GIT_REPO` or `PROJECT_UNBORN`. The first of these has
+`details.insideRepository` when the folder is a part of another repository.
 
 ### Cloning a project
 
@@ -869,8 +892,8 @@ its own id. For each server:
   the app gets a warning on the home page.
 - Its chats have no "Open in" or "Open folder": those folders are on the
   server.
-- Adding a project to it offers Clone a repository (on the server, with git's
-  progress and Cancel) and Open a folder, which browses the server's folders
+- Adding a project to it offers Create a project, Clone a repository (on the
+  server, with git's progress and Cancel) and Open a folder, which browses the server's folders
   (`GET /api/v1/fs/dirs`) instead of this computer's.
 
 `ORC_REMOTE_URL` (with `ORC_REMOTE_TOKEN`) connects to just that server for

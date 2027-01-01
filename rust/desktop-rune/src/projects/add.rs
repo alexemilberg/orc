@@ -3,14 +3,16 @@
 //!
 //! - Clone a repository: on the daemon's machine, with git's progress; the checkout is registered once it is complete,
 //!   or removed.
-//! - Open a folder: this computer's folder picker, or with a server, a browser over the server's folders.
+//! - Open a folder: this computer's folder picker, or with a server, a browser over the server's folders. One that is
+//!   not a Git repository yet, or has no commit, can be made one.
+//! - Create a project: a new folder with a new repository in it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rune::{FileDialogOptions, TextEdit, Tx};
 
-use super::calls::{ClonePreparation, CloneProgress, DirListing, join_path, repository_name};
+use super::calls::{ClonePreparation, CloneProgress, DirListing, is_folder_name, join_path, repository_name};
 use crate::api::ApiError;
 use crate::app::{App, Notice};
 use crate::wire::{DaemonInfo, DaemonState, LOCAL_DAEMON, daemon_of};
@@ -20,7 +22,11 @@ pub enum Step {
     #[default]
     Source,
     Clone,
-    /// Browsing a server's folders, for the project itself or for where a clone goes.
+    /// Naming a new project's folder.
+    Create,
+    /// Offering to make the opened folder (`Add::plain`) a repository.
+    Initialize,
+    /// Browsing a server's folders, for the project itself or for where a clone or a new project goes.
     Folder(Purpose),
 }
 
@@ -28,6 +34,16 @@ pub enum Step {
 pub enum Purpose {
     Add,
     Destination,
+    Location,
+}
+
+/// An opened folder that is no project yet, for want of a repository or its first commit.
+pub struct Plain {
+    pub path: String,
+    /// It is a repository, without a commit.
+    pub unborn: bool,
+    /// The repository it is a part of.
+    pub inside: Option<String>,
 }
 
 #[derive(Default)]
@@ -47,7 +63,10 @@ pub struct Add {
     preferred: Option<String>,
     pub step: Step,
     pub url: TextEdit,
+    pub name: TextEdit,
+    /// Where a clone or a new project goes; empty for the default.
     pub destination: TextEdit,
+    pub plain: Option<Plain>,
     pub progress: Option<CloneProgress>,
     pub busy: bool,
     pub error: Option<String>,
@@ -68,12 +87,19 @@ impl Add {
         self.daemon(app).map_or(LOCAL_DAEMON, |d| &d.id).to_owned()
     }
 
-    /// Where clones go unless told otherwise.
+    /// Where clones and new projects go unless told otherwise.
     pub fn default_parent(&self, app: &App) -> Option<String> {
         match &self.daemon(app)?.state {
             DaemonState::Ready(r) => Some(join_path(&r.home, "repos")),
             _ => None,
         }
+    }
+
+    /// The folder `name` gets where clones and new projects go.
+    pub fn target(&self, app: &App, name: &str) -> Option<String> {
+        let typed = self.destination.text.trim();
+        let parent = if typed.is_empty() { self.default_parent(app)? } else { typed.to_owned() };
+        Some(join_path(&parent, name))
     }
 
     fn stop_clone(&mut self) {
@@ -107,8 +133,10 @@ fn still(app: &mut App, opened: u64) -> Option<&mut Add> {
 pub fn go(app: &mut App, step: Step, tx: &mut Tx) {
     let Some(add) = &mut app.projects.add else { return };
     (add.step, add.error) = (step, None);
-    if step == Step::Clone {
-        tx.focus_when_shown_in("clone-url", "input", false);
+    match step {
+        Step::Clone => tx.focus_when_shown_in("clone-url", "input", false),
+        Step::Create => tx.focus_when_shown_in("project-name", "input", false),
+        _ => {}
     }
 }
 
@@ -150,7 +178,9 @@ pub fn choose_destination(app: &mut App, tx: &mut Tx) {
         pick_folder(app, tx, |app, path, _| set_destination(app, path));
         return;
     }
-    go(app, Step::Folder(Purpose::Destination), tx);
+    let Some(add) = &app.projects.add else { return };
+    let purpose = if add.step == Step::Create { Purpose::Location } else { Purpose::Destination };
+    go(app, Step::Folder(purpose), tx);
     let Some(add) = &app.projects.add else { return };
     let typed = add.destination.text.trim();
     let start = if typed.is_empty() { add.default_parent(app) } else { Some(typed.to_owned()) };
@@ -167,12 +197,13 @@ fn set_destination(app: &mut App, path: String) {
 pub fn use_folder(app: &mut App, tx: &mut Tx) {
     let Some(add) = &app.projects.add else { return };
     let Some(path) = add.browser.listing.as_ref().map(|l| l.path.clone()) else { return };
-    if add.step == Step::Folder(Purpose::Destination) {
-        set_destination(app, path);
-        go(app, Step::Clone, tx);
-    } else {
-        add_folder(app, path);
-    }
+    let back = match add.step {
+        Step::Folder(Purpose::Destination) => Step::Clone,
+        Step::Folder(Purpose::Location) => Step::Create,
+        _ => return add_folder(app, path),
+    };
+    set_destination(app, path);
+    go(app, back, tx);
 }
 
 /// Lists a folder on the daemon's machine; its home folder without `path`.
@@ -208,7 +239,60 @@ pub fn add_folder(app: &mut App, path: String) {
     let Some(add) = &app.projects.add else { return };
     let (daemon, opened) = (add.daemon_id(app), add.opened);
     set_busy(app);
-    register(app, daemon, path, None, move |app, res| finish(app, opened, res));
+    register(app, daemon, path.clone(), None, move |app, res| {
+        let plain = match &res {
+            Err(e) if e.code == "NOT_A_GIT_REPO" || e.code == "PROJECT_UNBORN" => {
+                Plain { path, unborn: e.code == "PROJECT_UNBORN", inside: e.details["insideRepository"].as_str().map(str::to_owned) }
+            }
+            _ => return finish(app, opened, res),
+        };
+        if let Some(add) = still(app, opened) {
+            (add.busy, add.step, add.plain) = (false, Step::Initialize, Some(plain));
+        }
+    });
+}
+
+/// "Create repository": the opened folder becomes one, then a project.
+pub fn initialize(app: &mut App) {
+    let Some(add) = &app.projects.add else { return };
+    if let Some(path) = add.plain.as_ref().map(|p| p.path.clone()) {
+        make(app, path, false);
+    }
+}
+
+/// "Create project": a new folder with a repository.
+pub fn create(app: &mut App) {
+    let Some(add) = &app.projects.add else { return };
+    let name = add.name.text.trim();
+    if name.is_empty() {
+        return;
+    }
+    let target = if is_folder_name(name) { add.target(app, name).ok_or("The daemon is not running.") } else { Err("Enter a name without / \\ : * ? \" < > | or a dot at the end.") };
+    match target {
+        Ok(path) => make(app, path, true),
+        Err(e) => {
+            if let Some(add) = &mut app.projects.add {
+                add.error = Some(e.into());
+            }
+        }
+    }
+}
+
+fn make(app: &mut App, path: String, create: bool) {
+    let Some(add) = &app.projects.add else { return };
+    if add.busy {
+        return;
+    }
+    let (daemon, opened) = (add.daemon_id(app), add.opened);
+    set_busy(app);
+    let on = daemon.clone();
+    app.spawn(
+        move |api| api.initialize_repository(&on, &path, create),
+        move |app, res, _| match res {
+            Ok(path) => register(app, daemon, path, None, move |app, res| finish(app, opened, res)),
+            Err(e) => finish(app, opened, Err(e)),
+        },
+    );
 }
 
 fn set_busy(app: &mut App) {
@@ -217,11 +301,11 @@ fn set_busy(app: &mut App) {
     }
 }
 
-fn finish(app: &mut App, opened: u64, res: Result<(), String>) {
+fn finish(app: &mut App, opened: u64, res: Result<(), ApiError>) {
     let Some(add) = still(app, opened) else { return };
     match res {
         Ok(()) => app.projects.add = None,
-        Err(message) => (add.busy, add.error) = (false, Some(message)),
+        Err(e) => (add.busy, add.error) = (false, Some(e.message)),
     }
 }
 
@@ -273,13 +357,13 @@ fn cloned(app: &mut App, opened: u64, daemon: String, cancelled: &AtomicBool, re
         add.clone = None;
     }
     match res {
-        Err(e) => finish(app, opened, Err(e.message)),
+        Err(e) => finish(app, opened, Err(e)),
         Ok(done) => {
             let on = daemon.clone();
             register(app, daemon, done.path.clone(), Some(done.preparation_id.clone()), move |app, res| match res {
                 Ok(()) => finish(app, opened, Ok(())),
                 // Not a project after all: the checkout goes again.
-                Err(message) => app.spawn(move |api| api.cleanup_clone(&on, &done).ok(), move |app, _, _| finish(app, opened, Err(message))),
+                Err(e) => app.spawn(move |api| api.cleanup_clone(&on, &done).ok(), move |app, _, _| finish(app, opened, Err(e))),
             });
         }
     }
@@ -293,7 +377,7 @@ pub fn cancel_clone(app: &mut App) {
 }
 
 /// Registers a folder on `daemon`'s machine as a project and opens it. `done` hears why it could not (App.tsx).
-fn register(app: &mut App, daemon: String, path: String, preparation: Option<String>, done: impl FnOnce(&mut App, Result<(), String>) + Send + 'static) {
+fn register(app: &mut App, daemon: String, path: String, preparation: Option<String>, done: impl FnOnce(&mut App, Result<(), ApiError>) + Send + 'static) {
     app.projects.adding = true;
     app.notice = None;
     let on = daemon.clone();
@@ -324,7 +408,7 @@ fn register(app: &mut App, daemon: String, path: String, preparation: Option<Str
                 Some(fix) => format!("{} {fix}", error.message),
                 None => error.message,
             };
-            done(app, Err(message));
+            done(app, Err(ApiError { message, ..error }));
         },
     );
 }

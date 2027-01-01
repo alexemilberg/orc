@@ -34,7 +34,7 @@ fn first_project(app: &App, t: &Theme) -> El {
         .items_start()
         .gap(12.0)
         .child(heading(t, "Add your first project"))
-        .child(label("Clone a repository, or choose a folder with a Git repository that has at least one commit.", BODY, t.muted).wrap())
+        .child(label("Create one, clone a repository, or open a folder you already have.", BODY, t.muted).wrap())
         .child(
             button(if adding { "Adding…" } else { "Add project" }, Variant::Primary)
                 .icon(&icons::PLUS)
