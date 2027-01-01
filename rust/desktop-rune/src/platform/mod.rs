@@ -172,7 +172,7 @@ pub fn app_version() -> &'static str {
     option_env!("ORC_VERSION").unwrap_or("dev")
 }
 
-/// Names the app to the system. Not the Electron app's, so both can run side by side.
+/// Names the app to the system. Not what the Electron app had, which may still be installed.
 fn app_id() -> &'static str {
     if cfg!(debug_assertions) { "dev.orc.desktop.rune.development" } else { "dev.orc.desktop.rune" }
 }

@@ -1,8 +1,8 @@
 # orc on Rune
 
-orc's desktop app drawn natively with [Rune](https://github.com/anomalyco/rune) instead of
-Electron: a port of all of [`rust/desktop`](../desktop). It is a trial, released beside the Electron app
-for testing (see "Releases" below); the Electron app is still orc.
+orc's desktop app, drawn natively with [Rune](https://github.com/anomalyco/rune). It began as a port of an
+Electron app, which was removed after 0.53. Comments here that name `.ts`, `.tsx` or `.css` files mean
+[that app's](https://github.com/alexemilberg/orc/tree/orc-v0.53.2/rust/desktop/src).
 
 ```bash
 cd rust/desktop-rune
@@ -18,7 +18,7 @@ quit. So **a release build shows your real chats, and a message you send runs th
 it without that, point `ORC_HOME` at a daemon with the scripted agents (see "To try the UI without
 spending tokens" in [`rust/README.md`](../README.md)).
 
-Its own settings are in `<home>/rune/`, under the names the Electron app uses in its local storage.
+Its own settings are in `<home>/rune/`, under the names the Electron app used in its local storage.
 They are not carried over from that app, and neither are board ideas or the tokens of saved servers.
 
 ## Layout
@@ -39,17 +39,16 @@ ORC_RUNE_OPEN=board cargo run -- --realtime --snap out.png --at 3 --size 1180x78
 
 ## Releases
 
-Every orc release also publishes this app, with the same version, as a GitHub Release of its own tagged
-`orc-rune-v<version>` (`.github/workflows/rune.yml` checks and builds it, `publish.yml` publishes it). If its
-build fails, orc is released without it. The app updates itself from those releases only, and the
-Electron app only from `orc-v*`.
+Every orc release publishes this app as a GitHub Release tagged `orc-rune-v<version>`
+(`.github/workflows/rune.yml` checks and builds it, `publish.yml` publishes it); if its build fails, the
+version is not released. The app updates itself from those releases only.
 
-It installs beside orc, into `%LOCALAPPDATA%\Programs\rune\orc-rune`, with an `orcd` of its own. To build the
+It installs into `%LOCALAPPDATA%\Programs\rune\orc-rune`, with an `orcd` of its own. To build the
 installer on Windows:
 
 ```bash
-(cd rust/desktop && npm ci)                # for its installer library
-node rust/desktop-rune/installer/make.mjs  # rust/desktop-rune/out/orc-rune-<version>-windows-x64-setup.exe
+(cd rust/desktop-rune/installer && npm ci)  # electron-builder's installer library
+node rust/desktop-rune/installer/make.mjs   # rust/desktop-rune/out/orc-rune-<version>-windows-x64-setup.exe
 ```
 
 A build updates itself only when `ORC_RELEASE_REPO=<owner>/<repo>` is set.

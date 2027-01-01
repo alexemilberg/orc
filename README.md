@@ -2,11 +2,12 @@
 
 orc is an independent desktop app for supervising AI coding agents: projects,
 chats with Claude Code over the Agent Client Protocol, a git worktree per chat.
-The `orcd` daemon is written in Rust, and a slim Electron + React app drives it.
+The `orcd` daemon is written in Rust, and a native app drawn with
+[Rune](https://github.com/anomalyco/rune) drives it.
 
 It began as a fork of [Agent Orchestrator](https://github.com/OrchestratorInc/agent-orchestrator)
-and has since been written from scratch in Rust and React. Some styling, UI
-components and API conventions come from that project (Apache-2.0).
+and has since been written from scratch in Rust. Some styling and API
+conventions come from that project (Apache-2.0).
 
 Everything lives in [`rust/`](rust/); [`rust/README.md`](rust/README.md) covers
 the phases, the API, running it, releases and where state lives.
@@ -14,7 +15,7 @@ the phases, the API, running it, releases and where state lives.
 | Path | What it is |
 | --- | --- |
 | `rust/crates` | The `orcd` daemon and its libraries (ACP client, SQLite store) |
-| `rust/desktop` | orc, the Electron + React desktop app |
+| `rust/desktop-rune` | orc, the desktop app |
 | `rust/tools` | Release versioning and the db-flow dev tool |
 | `DESIGN.md` | The design standard the desktop UI follows |
 
@@ -23,12 +24,11 @@ the phases, the API, running it, releases and where state lives.
 ```bash
 cd rust
 cargo build                              # the orcd daemon
-npm ci --prefix desktop && npm start --prefix desktop
+cd desktop-rune && cargo run             # the app, with a home of its own (~/.orc/dev)
 ```
 
-Releases are a Windows installer and a Linux AppImage, published as
-`orc-v<version>` GitHub releases (see
-[Releases](rust/README.md#releases)).
+The app runs on Windows. Its installer is published as `orc-rune-v<version>`
+GitHub releases (see [Releases](rust/README.md#releases)).
 
 ## The old app
 

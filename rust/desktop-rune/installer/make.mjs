@@ -7,13 +7,13 @@
 // (rust/Cargo.toml). The app updates itself only when ORC_RELEASE_REPO=<owner>/<repo> is set, as the release
 // workflow does (.github/workflows/rune.yml).
 //
-// It uses the Electron app's installer library, so run `npm ci` in rust/desktop first.
+// It builds with electron-builder's installer library (nothing of Electron ships), so run `npm ci` in this folder first.
 
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "app-builder-lib";
 import { readCargoVersion } from "../../tools/release/version-lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -23,7 +23,6 @@ const out = join(app, "out");
 const files = join(out, "app");
 
 if (process.platform !== "win32") throw new Error("The installer is built on Windows.");
-const { build } = createRequire(join(rust, "desktop", "package.json"))("app-builder-lib");
 const version = readCargoVersion(readFileSync(join(rust, "Cargo.toml"), "utf8"));
 
 function cargo(cwd, ...args) {
