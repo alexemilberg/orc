@@ -182,8 +182,13 @@ pub fn view(app: &App, cx: &Cx<App>, ui: &Ui, s: &SessionView) -> Option<Over> {
             .child(col().w_full().py(6.0).children(body))
             .bar(t)
     });
-    let strip = row().key("box-tabs").role("group").label("Chat details").w_full().px(10.0).gap(2.0).scroll_x().scroll_x_wheel(true).children(tabs);
-    Some(Over { panel, tabs: strip })
+    Some(Over { panel, tabs: strip(tabs) })
+}
+
+fn strip(tabs: Vec<El>) -> El {
+    // In a row of their own: Rune widens the only child of what scrolls sideways to fill it, which would be a lone tab.
+    let tabs = row().gap(2.0).children(tabs);
+    row().key("box-tabs").role("group").label("Chat details").w_full().px(10.0).scroll_x().scroll_x_wheel(true).child(tabs)
 }
 
 fn name_of(tab: BoxTab) -> &'static str {
@@ -291,6 +296,23 @@ mod tests {
     fn what_a_sub_agent_runs_after_its_turn_has_no_step_to_go_to() {
         let c = talk(json!([act("ls", "command", "running", 1, json!({"toolCallId": "s1", "parentToolCallId": "t1"}))]), json!([]));
         assert_eq!(running(&c).iter().map(|r| (r.name.as_str(), r.step.as_deref())).collect::<Vec<_>>(), [("ls", None)]);
+    }
+
+    #[test]
+    fn a_tab_is_as_wide_as_what_it_says_also_when_alone() {
+        let place = |count: usize| {
+            let view = |count: &usize, _: &mut Cx<usize>| {
+                let tabs = (0..*count).map(|i| row().key(format!("tab {i}")).h(26.0).px(10.0).child(rune::el().size(40.0, 12.0)));
+                col().w_full().child(strip(tabs.collect()))
+            };
+            let mut rt = rune::Runtime::new(count, view, (700.0, 400.0), rune::Env::new(true, 1.0));
+            rt.frame(0.0);
+            let last = format!("tab {}", count - 1);
+            let [x, _, w, _] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(last.as_str())).unwrap().rect;
+            (x, w)
+        };
+        assert_eq!((place(1), place(2)), ((10.0, 60.0), (72.0, 60.0)));
+        assert_eq!(place(20), (10.0 + 19.0 * 62.0, 60.0), "too many scroll, and are not squeezed");
     }
 
     #[test]
