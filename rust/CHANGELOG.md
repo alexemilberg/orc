@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.53.2](https://github.com/alexemilberg/orc/compare/orc-v0.53.1...orc-v0.53.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **desktop:** open New chat and Ctrl+K in their final colour ([015dda7](https://github.com/alexemilberg/orc/commit/015dda7e34c4b23ea0f8544a4692473e0cce0891))
+* **desktop:** open New chat and Ctrl+K in their final colour ([cd79063](https://github.com/alexemilberg/orc/commit/cd79063c5d706d0ec812382ab0f8a6b71136c4ee))
+
 ## [0.53.1](https://github.com/alexemilberg/orc/compare/orc-v0.53.0...orc-v0.53.1) (2027-01-01)
 
 
