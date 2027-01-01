@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.53.0](https://github.com/alexemilberg/orc/compare/orc-v0.52.0...orc-v0.53.0) (2027-01-01)
+
+
+### Features
+
+* show a chat's sub-agents in an Activity view and a tab ([3086153](https://github.com/alexemilberg/orc/commit/3086153c896399906bfc12f4d02bf4ffe020aa1c))
+
 ## [0.52.0](https://github.com/alexemilberg/orc/compare/orc-v0.51.1...orc-v0.52.0) (2027-01-01)
 
 
