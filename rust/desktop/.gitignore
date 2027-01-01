@@ -1,8 +1,0 @@
-node_modules/
-.vite/
-out/
-dist/
-# Left by builds from before orc drove Claude Code itself (the bundled ACP runtime).
-resources/
-# That runtime without its Node, staged by scripts/prepare-package.mjs.
-.package/

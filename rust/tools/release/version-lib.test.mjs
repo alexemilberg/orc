@@ -46,32 +46,7 @@ name = "orc-daemon"
 version = "0.1.0"
 `;
 
-const packageJson = `{
-\t"name": "orc-desktop",
-\t"version": "0.1.0",
-\t"devDependencies": {
-\t\t"electron": "^44.7.0"
-\t}
-}
-`;
-
-const packageLock = `{
-\t"name": "orc-desktop",
-\t"version": "0.1.0",
-\t"lockfileVersion": 3,
-\t"packages": {
-\t\t"": {
-\t\t\t"name": "orc-desktop",
-\t\t\t"version": "0.1.0"
-\t\t},
-\t\t"node_modules/electron": {
-\t\t\t"version": "44.7.0"
-\t\t}
-\t}
-}
-`;
-
-const files = { cargoToml, cargoLock, packageJson, packageLock };
+const files = { cargoToml, cargoLock };
 
 test("versions and tags", () => {
 	assert.ok(isVersion("0.1.0"));
@@ -99,10 +74,10 @@ test("consistent files have no problems", () => {
 });
 
 test("a stale file is reported", () => {
-	const stale = { ...files, packageJson: packageJson.replace('"0.1.0"', '"0.0.9"') };
+	const stale = { ...files, cargoLock: cargoLock.replace('name = "orcd"\nversion = "0.1.0"', 'name = "orcd"\nversion = "0.0.9"') };
 	const { problems } = checkVersions(stale);
 	assert.equal(problems.length, 1);
-	assert.match(problems[0], /package\.json is 0\.0\.9/);
+	assert.match(problems[0], /Cargo\.lock: orcd is 0\.0\.9/);
 });
 
 test("set rewrites only orc's versions", () => {
@@ -110,7 +85,6 @@ test("set rewrites only orc's versions", () => {
 	assert.deepEqual(checkVersions(next), { version: "0.2.0-beta.1", problems: [] });
 	assert.match(next.cargoToml, /foo = \{ version = "1" \}/);
 	assert.match(next.cargoLock, /name = "anyhow"\nversion = "1\.0\.100"/);
-	assert.match(next.packageLock, /"node_modules\/electron": \{\n\t\t\t"version": "44\.7\.0"/);
 	assert.throws(() => setVersions(files, "v1"), /not a semver version/);
 });
 

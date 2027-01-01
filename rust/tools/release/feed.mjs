@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 // Writes the feed orc's in-app updater reads (electron-updater's format; see
-// rust/desktop/src/main/updater.ts) beside a release's installer:
+// rust/desktop-rune/src/platform/update.rs) beside a release's installer:
 //
 //   node rust/tools/release/feed.mjs <installer> <version>
 //
-// latest.yml for the Windows installer (.exe), latest-linux.yml for the Linux
-// AppImage (.AppImage): electron-updater's names for each platform's feed. The
-// updater fetches it from the release's download folder, downloads the file
-// named in it and checks that file's SHA-512 against it.
+// It is latest.yml, electron-updater's name for the Windows feed. The updater
+// fetches it from the release's download folder, downloads the file named in it
+// and checks that file's SHA-512 against it.
 
 import { createHash } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
@@ -17,8 +16,7 @@ import { fileURLToPath } from "node:url";
 /** The feed's file name for an installer, by its extension. */
 export function feedName(file) {
 	if (file.endsWith(".exe")) return "latest.yml";
-	if (file.endsWith(".AppImage")) return "latest-linux.yml";
-	throw new Error(`no feed for ${JSON.stringify(file)}: expected a .exe or .AppImage`);
+	throw new Error(`no feed for ${JSON.stringify(file)}: expected a .exe`);
 }
 
 /** The feed for one installer. `sha512` is base64, as electron-updater expects. */
@@ -40,7 +38,7 @@ export function buildFeed({ version, file, sha512, size, releaseDate }) {
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
 	const [installer, version] = process.argv.slice(2);
 	if (!installer || !version) {
-		console.error("usage: feed.mjs <installer.exe|installer.AppImage> <version>");
+		console.error("usage: feed.mjs <installer.exe> <version>");
 		process.exit(1);
 	}
 	const file = basename(installer);

@@ -12,7 +12,7 @@
 //!   directory, so a chat resumes in its moved worktree.
 //!
 //! It refuses while a daemon holds either home's lock. The desktop app runs it
-//! on start-up, before Electron opens its profile under the moved folder.
+//! on start-up, before it opens anything under the moved folder.
 
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};

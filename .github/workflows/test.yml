@@ -1,7 +1,7 @@
 name: Test
 
-# Checks orc (see rust/README.md): the orcd daemon crates, the desktop app and
-# the server image. It runs on every pull request, and publish.yml runs it for
+# Checks orc (see rust/README.md): the orcd daemon crates, the version and the
+# server image; rune.yml checks the desktop app. It runs on every pull request, and publish.yml runs it for
 # each push to main. On a pull request it always starts, so that the "ci" check
 # always reports and can be a required check, but the real jobs are skipped when
 # nothing they check changed, and on a release pull request, which only bumps
@@ -101,18 +101,12 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-  desktop:
-    name: Desktop app
+  version:
+    name: Version
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: rust/desktop
-    env:
-      # Typecheck, unit tests and the renderer build need no Electron binary.
-      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
@@ -121,25 +115,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: rust/desktop/package-lock.json
-
-      - run: npm ci --no-audit --no-fund
 
       # orc's version (see version.yml) must agree everywhere.
-      - name: Version
+      - name: Check
         run: |
-          node --test ../tools/release/version-lib.test.mjs
-          node ../tools/release/version.mjs check
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Unit tests
-        run: npm test
-
-      - name: Build renderer
-        run: npm run build:renderer
+          node --test rust/tools/release/version-lib.test.mjs
+          node rust/tools/release/version.mjs check
 
   # The server image (rust/docker): builds it for amd64 and checks it starts
   # healthy, serves a device token and refuses a request without one.
@@ -175,7 +156,7 @@ jobs:
   # a skipped required check as passed.
   ci:
     if: always()
-    needs: [changes, daemon, desktop, image]
+    needs: [changes, daemon, version, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -183,9 +164,9 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           RUST: ${{ needs.changes.outputs.rust }}
-          RESULTS: ${{ needs.daemon.result }} ${{ needs.desktop.result }} ${{ needs.image.result }}
+          RESULTS: ${{ needs.daemon.result }} ${{ needs.version.result }} ${{ needs.image.result }}
         run: |
-          echo "changes: $CHANGES (rust=$RUST); daemon, desktop, image: $RESULTS"
+          echo "changes: $CHANGES (rust=$RUST); daemon, version, image: $RESULTS"
           [ "$CHANGES" = "success" ] || exit 1
           expected=success
           [ "$RUST" = "true" ] || expected=skipped

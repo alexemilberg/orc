@@ -1,0 +1,9 @@
+{
+	"name": "orc-rune-installer",
+	"private": true,
+	"description": "What make.mjs builds orc's Windows installer with",
+	"license": "Apache-2.0",
+	"devDependencies": {
+		"app-builder-lib": "26.18.0"
+	}
+}

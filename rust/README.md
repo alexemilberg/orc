@@ -1,6 +1,6 @@
 # orc
 
-orcd, a from-scratch Rust daemon, plus orc, a slim Electron app that drives
+orcd, a from-scratch Rust daemon, plus orc, a native desktop app that drives
 it. It grows in small phases; each one ends with
 something that runs. It replaces the old Go backend and Electron app, which
 are no longer developed (see the [top-level README](../README.md)). Paths below
@@ -15,7 +15,7 @@ that start with `backend/` or `frontend/` are in
 | `crates/orc-codex` | Our own Codex driver: an ACP agent over `codex app-server`, served by `orcd codex-acp` (see [Chat](#chat)) |
 | `crates/orc-store` | SQLite storage: versioned migrations, settings, projects, sessions and their conversations, the `change_log` and its live broadcast |
 | `crates/orcd` | The `orcd` binary (`serve`, `status`, `version`, `claude-acp`, `codex-acp`); `fake-acp-agent`, a scripted ACP agent, `fake-claude`, a scripted Claude Code, and `fake-codex`, a scripted Codex, for tests and demos; the end-to-end tests (`tests/api.rs`), which run them |
-| `desktop/` | Slim Electron + React supervisor (shadcn primitives, design tokens taken over from the old app) |
+| `desktop-rune/` | orc, the desktop app, drawn with [Rune](https://github.com/anomalyco/rune): a Cargo workspace of its own (see [its README](desktop-rune/README.md)) |
 | `tools/release` | orc's version: check and bump it (see [Releases](#releases)) |
 
 Crates for later phases are added when they are needed.
@@ -810,7 +810,8 @@ it: `labels`, `requestedReviewers`, `commits`, `review.unresolvedBy` and
 
 ## Running it
 
-Requires a stable Rust toolchain (1.89 or newer) and Node 24 or newer.
+Requires a stable Rust toolchain (1.89 or newer). The release and db-flow tools
+need Node 24 or newer.
 
 ```bash
 cd rust
@@ -855,14 +856,13 @@ Each project lives on one daemon, and its chats run there: Add project asks
 which daemon to put it on (when more than one is up), and a new chat goes to
 its project's daemon. With several daemons the sidebar lists each one's
 projects under its name, with its status, and Cmd+K and the new-chat picker
-name the daemon beside the project. The renderer names projects and chats by
+name the daemon beside the project. The app names projects and chats by
 `<daemonId>:<id>` (`local`, `env` or the saved server's id), because two
 daemons can both have a project `orc`; every request goes to that daemon with
 its own id. For each server:
 
-- The token stays in the main process, as the local daemon's does; it is
-  saved in `connection.json` under the app's profile, encrypted with the OS
-  keychain (Electron `safeStorage`), or owner-only where none is available.
+- The server is saved in `~/.orc/rune/connections.json`, its token in the
+  system's credential store.
 - `/healthz` is polled every 10 seconds. A server that stops answering shows
   as "Server not reachable" and the app reconnects by itself; a refused token
   says so and waits for a new one. A server on another minor version than
@@ -875,8 +875,6 @@ its own id. For each server:
 
 `ORC_REMOTE_URL` (with `ORC_REMOTE_TOKEN`) connects to just that server for
 one run, without touching the saved choices; Settings cannot change them then.
-A `connection.json` from before several daemons reads as the one daemon it
-had chosen.
 
 **Notifications.** While no orc window is focused, the desktop app shows a
 system notification when a chat asks for approval or has a question, and when
@@ -885,31 +883,30 @@ chat; one that no longer holds (answered, working again) or whose chat you have
 opened since is taken back. It
 covers every connected daemon, for as long as the app runs (also in the tray). Settings →
 Notifications switches each kind off. A bot's notification is its reply; its
-tasks show none, since the bot tells what came of them. `desktop/src/main/chat-notifier.ts`
+tasks show none, since the bot tells what came of them. `desktop-rune/src/platform/notifier.rs`
 decides, from the change stream.
 
-The desktop app starts its own daemon from `rust/target/debug` (or
-`target/release`) on a free port:
+The desktop app joins the daemon that already runs in its home folder, or else starts
+its own on a free port. A debug build uses the `orcd` in `rust/target/debug` (or
+`target/release`) and the home `~/.orc/dev`:
 
 ```bash
-cd rust/desktop
-npm ci
-npm start
+cd rust && cargo build
+cd desktop-rune && cargo run
 ```
 
-A development run's window, taskbar and tray icons say DEV in red, to tell it from
-an installed orc. After changing `assets/icon.*`, remake them on Windows with
-`scripts/make-dev-icons.ps1`.
+A debug build's window, taskbar and tray icons say DEV in red, to tell it from
+an installed orc.
 
 Rust binaries do not live in `src/bin/` (the old app's root `.gitignore`
 ignored every `bin/` folder): they are explicit `[[bin]]` targets elsewhere
 (e.g. `crates/orcd/fake-agent/main.rs`).
 
-Checks mirrored in CI (`.github/workflows/test.yml`):
+Checks mirrored in CI (`.github/workflows/test.yml` and `rune.yml`):
 
 ```bash
 cd rust && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
-cd rust/desktop && npm run typecheck && npm test && npm run build:renderer
+cd rust/desktop-rune && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
 Test chat behaviour against `fake-acp-agent`: it needs no login and costs no
@@ -917,11 +914,8 @@ tokens, and the end-to-end tests and the db-flow tool (below) use it. A check
 with the real Claude Code spends the user's tokens: keep it to one short
 prompt that uses no tools, in a throwaway `ORC_HOME` and repository.
 
-To look at the renderer without Electron, run `npx vite --config
-vite.renderer.config.ts` in `rust/desktop` and open it with
-`?daemon=ready`, `?daemon=starting` or `?daemon=failed` (add `&projects=0` for the
-first-run state): in a plain browser
-during development it uses a fake bridge with an in-memory daemon.
+To take a picture of the app without opening a window, see
+[its README](desktop-rune/README.md#layout).
 
 To see what the daemon writes to its database, and when, through one chat's
 life, run `node rust/tools/db-flow/run.mjs`. It records a real run with the
@@ -930,11 +924,12 @@ fake agent and writes `rust/target/db-flow/database-flow.html`; see
 
 ## Releases
 
-orc has one version: the cargo
-workspace version in `Cargo.toml` (and its crates in `Cargo.lock`) and
-`desktop/package.json` (and its lock file) must agree, which CI checks.
-Releases are GitHub Releases tagged `orc-v<version>`, never `v<version>`, and
-are never marked "Latest", so they stay out of the fork's in-app updater.
+orc has one version: the cargo workspace version in `Cargo.toml` and its crates in
+`Cargo.lock` must agree, which CI checks. Each version is two GitHub Releases:
+`orc-rune-v<version>` has the desktop app and its update feed, and
+`orc-v<version>`, published after it, has the changes and marks the version
+released. Never attach a `latest.yml` to an `orc-v` release: copies of the
+Electron app, which was removed after 0.53, would take it for an update of theirs.
 
 Releases are automatic and come from the commit messages, which follow
 [Conventional Commits](https://www.conventionalcommits.org/). On every push to
@@ -979,54 +974,23 @@ own token may not open pull requests here, and a merge made with it would not
 start the Publish workflow, so no release would follow.
 
 **Windows x64:** an unsigned NSIS installer,
-`orc-<version>-windows-x64-setup.exe` (`desktop/makers/maker-nsis.ts`, a slim
-copy of the old app's `frontend/makers/maker-nsis.ts`). It installs per user,
-by default into `%LOCALAPPDATA%\Programs\orc`, with shortcuts and an
-uninstaller; app state stays in `~/.orc`. The packaged app carries the
-release `orcd.exe` in its resources folder (`desktop/scripts/prepare-package.mjs`
-builds it); it is also the Claude Code driver, so no Node runtime or ACP
-adapter ships. Only Chromium's `en-US` locale ships. Claude Code itself is not bundled.
+`orc-rune-<version>-windows-x64-setup.exe` (`desktop-rune/installer/make.mjs`). It
+installs per user, by default into `%LOCALAPPDATA%\Programs\rune\orc-rune`, with
+shortcuts and an uninstaller; app state stays in `~/.orc`. The release `orcd.exe`
+is beside the app; it is also the Claude Code driver, so no Node runtime or ACP
+adapter ships. Claude Code itself is not bundled. There is no Linux or macOS
+build; the [server image](docker/README.md) runs on Linux. To build the installer
+yourself, see [the app's README](desktop-rune/README.md#releases).
 
-**Linux x64:** an unsigned AppImage, `orc-<version>-linux-x86_64.AppImage`
-(`desktop/makers/maker-appimage.ts`), built on Ubuntu 22.04 so it runs on that
-glibc or newer. It is one self-contained executable: `chmod +x` it and run it,
-nothing to install. It carries the release `orcd` the same way and needs FUSE 2
-(`libfuse2`, `fuse2`) to mount itself, or `--appimage-extract-and-run`.
-
-To build locally, on the target OS (Node 24: Electron Forge 7 cannot package on
-Node 26):
-
-```bash
-cd rust/desktop
-npm ci
-npm run make        # out/make/orc-<version>-windows-x64-setup.exe on Windows,
-                    # out/make/orc-<version>-linux-x86_64.AppImage on Linux
-```
-
-A local build does not update itself unless `ORC_RELEASE_REPO=<owner>/<repo>` is
-set for `npm run make` (see Updates).
-
-**The Rune app.** Each release also publishes the trial port in `desktop-rune`, with the same
-version, as a release of its own tagged `orc-rune-v<version>`. Each app updates only from its own
-releases; see [its README](desktop-rune/README.md#releases).
-
-**Updates.** An installed orc updates itself (Windows from 0.2.0, the Linux
-AppImage from its first release; `desktop/src/main/updater.ts`,
-electron-updater). GitHub's "Latest" release belongs to the fork's own desktop
-app, so orc lists the repository's releases, takes the newest `orc-v*` one that
-has this platform's feed (pre-releases only for a pre-release build), and reads
-that feed, which `tools/release/feed.mjs` writes: `latest.yml` for Windows,
-`latest-linux.yml` for Linux. It checks 15 seconds after launch, every four
-hours, and from the sidebar footer. The download runs in the background, and
-the installer's SHA-512 is checked against the feed; the builds are unsigned,
-so there is no publisher check. The footer then offers "Restart to update",
-which stops the daemon and installs silently (Windows) or replaces the
-AppImage file in place (Linux; no root needed); otherwise the update installs
-when the app quits. An AppImage whose file name carries a version is replaced
-by the new version's file name; rename it without one (e.g. `orc.AppImage`)
-to keep a fixed path for launchers. Its cache lives in `~/.orc/updater`. Only builds with
-`ORC_RELEASE_REPO` baked in update (the release workflow sets it); local and
-development builds do not.
+**Updates.** An installed orc updates itself (`desktop-rune/src/platform/update.rs`).
+It lists the repository's releases, takes the newest `orc-rune-v*` one that has a
+`latest.yml` (pre-releases only for a pre-release build), which
+`tools/release/feed.mjs` writes, and checks the installer's SHA-512 against it; the
+builds are unsigned, so there is no publisher check. It checks 15 seconds after
+launch and every four hours, downloads in the background (unless that is switched
+off in Settings), and installs when the app quits or restarts to update. Downloads
+and a log are in `~/.orc/rune/updater`. Only builds with `ORC_RELEASE_REPO` baked in
+update (the release workflow sets it); local and development builds do not.
 
 ## Where state lives
 
@@ -1047,9 +1011,9 @@ starts.
 | `~/.orc/data/worktrees/` | Per-chat git worktrees, `<project id>/<session id>` |
 | `~/.orc/data/attachments/` | Files attached to messages, `<session id>/<file id>/<name>`, and uploads waiting for one in `staged/` |
 | `~/.orc/logs/daemon.log` | Daemon stderr, when started by the desktop app |
-| `~/.orc/electron/` | The packaged desktop app's Electron profile, with `connection.json`: whether this computer's daemon runs, and the saved servers (each switched on or off, with its token encrypted), and `notifications.json`: what it notifies about |
-| `~/.orc/updater/` | The packaged app's updater: downloaded updates and its `app-update.yml` |
-| `~/.orc/dev/` | Development desktop runs: their own daemon home and Electron profile (`dev/electron`) |
+| `~/.orc/rune/` | The desktop app's own: `prefs.json` (settings and board ideas), `connections.json` (whether this computer's daemon runs, and the saved servers, whose tokens are in the system's credential store) and `updater/` (downloaded updates and a log) |
+| `~/.orc/electron/`, `~/.orc/updater/` | Left by the Electron app, which is gone. Nothing reads them |
+| `~/.orc/dev/` | Debug builds of the desktop app: a home of their own, laid out the same |
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -1060,7 +1024,6 @@ starts.
 | `ORC_TOKEN` | random per start | Bearer token for `serve`, at least 32 characters; read from the environment so it never appears on a command line |
 | `ORC_BIN` | cargo build output | Desktop app: the `orcd` binary to run |
 | `ORC_REMOTE_URL`, `ORC_REMOTE_TOKEN` | unset | Desktop app: use only the `orcd` at this address with this device token for this run, instead of the saved daemons |
-| `ORC_DEV_ELECTRON_DIR` | `~/.orc/dev/electron` | Desktop app, development only: the Electron profile |
 | `ORC_CLAUDE_ACP_COMMAND` | unset | Run this program as the chat agent instead of Claude Code (e.g. `fake-acp-agent`) |
 | `ORC_CLAUDE_EXECUTABLE` | `claude` on `PATH`, then `~/.local/bin/claude` | The Claude Code the driver drives |
 | `ORC_CODEX_EXECUTABLE` | `codex` on `PATH`, then its installer's location | The Codex the driver drives (`codex app-server`) |
@@ -1089,12 +1052,6 @@ starts.
   daemon.
 - A request with an `Origin` header is refused (403), token or not: browser
   pages cannot reach the API (no CSRF, no DNS rebinding).
-- The renderer has no token and never calls the daemon. It asks the main
-  process over IPC (`window.orc`); the main process accepts only its own
-  window, checks the method and that the path is a plain `/api/v1/...` path
-  (no dot segments, encoded slashes or absolute URLs), and adds the token.
-- The window is sandboxed with context isolation, blocks navigation and
-  pop-ups, and built pages carry a strict Content-Security-Policy.
 
 ## Process lifecycle
 
@@ -1107,16 +1064,14 @@ update or quits, and starting orc again brings the window back. Chats in
 windows of their own just close. Set to quit, orc quits with its last window
 on screen. Quitting asks first when chats on this computer are running (a
 server's run on without the app). The rules are in
-`desktop/src/main/window-close.ts`; the choice is kept in `window.json` in the
-app's `userData`.
+`desktop-rune/src/platform/closing.rs`.
 
 The desktop app spawns `orcd serve --port 0 --exit-on-stdin-close`, hands it a
 fresh token in `ORC_TOKEN`, and waits for one JSON line on stdout:
 `{"event":"ready","pid":…,"port":…,"version":"…"}`. On quit it closes the
 daemon's stdin, and the daemon drains requests and removes its run file
 (killed after 3 seconds if it does not stop). If the app dies without
-quitting, the daemon still stops: on Unix its stdin reaches end-of-file; on
-Windows, Node puts children in a job object that ends them with the app. A
+quitting, the daemon still stops: its stdin reaches end-of-file. A
 daemon ended that way leaves its run file behind: `orcd status` reports it as
 stale, and the next start replaces it. The single-instance lock is released by
 the OS either way.

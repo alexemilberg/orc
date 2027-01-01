@@ -1,11 +1,11 @@
-name: Rune app
+name: Desktop app
 
-# Checks orc-rune, the trial port of the desktop app to Rune (rust/desktop-rune),
-# and builds its Windows installer. publish.yml runs it for a release and
-# publishes what it builds as orc-rune-v<version>. A pull request that changes the
+# Checks orc's desktop app, drawn with Rune (rust/desktop-rune), and builds its
+# Windows installer. publish.yml runs it for a release, which waits for all of it,
+# and publishes what it builds as orc-rune-v<version>. A pull request that changes the
 # app is linted and tested; the installer takes 20 minutes without a cache, so it
 # is built there only when something that goes into making it changed. None of
-# this is part of the "ci" check, and orc's own release does not wait for it.
+# this is part of the "ci" check.
 
 on:
   pull_request:
@@ -108,13 +108,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: rust/desktop/package-lock.json
+          cache-dependency-path: rust/desktop-rune/installer/package-lock.json
 
-      # The installer library is the Electron app's; Electron itself is not needed.
+      # electron-builder's installer library.
       - name: Install
-        working-directory: rust/desktop
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        working-directory: rust/desktop-rune/installer
         run: npm ci --no-audit --no-fund
 
       - name: Make

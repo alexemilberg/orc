@@ -1,9 +1,9 @@
 name: Publish
 
-# Tests every push to main and, when its version has no release yet, builds orc,
-# the desktop app (rust/desktop with the orcd daemon inside), and publishes it as
-# a GitHub Release tagged orc-v<version>. The version is kept in rust/Cargo.toml
-# and rust/desktop/package.json (rust/tools/release/version.mjs checks it).
+# Tests every push to main and, when its version has no release yet, builds and
+# publishes orc: the desktop app (rust/desktop-rune with the orcd daemon inside,
+# built by rune.yml) and the server image. The version is kept in rust/Cargo.toml
+# (rust/tools/release/version.mjs checks it).
 #
 # - The builds run beside the tests (test.yml) to save time; nothing is published
 #   unless both pass. version.yml bumps the version, so most pushes only test.
@@ -12,13 +12,11 @@ name: Publish
 # - Pull requests that change the release machinery build without releasing
 #   (except the release pull requests, which only bump the version).
 #
-# Windows x64: an NSIS installer (per user, no admin prompt). Linux x64: an
-# AppImage (one self-contained executable). Each comes with its updater feed
-# (latest.yml, latest-linux.yml). Builds are unsigned, so Windows SmartScreen
-# warns when the installer is first run.
-#
-# The trial Rune app (rust/desktop-rune, built by rune.yml) gets a release of its
-# own, orc-rune-v<version>, which orc's own release never waits for.
+# A version is two GitHub Releases. orc-rune-v<version> has the app: a Windows x64
+# installer (per user, no admin prompt, unsigned) and its updater feed, latest.yml;
+# installed apps look for that tag. orc-v<version> comes after it and has the
+# changes. It marks the version released, here and for version.yml, and must never
+# have a latest.yml: the Electron app, which is gone, would install what it names.
 #
 # The server image (rust/docker): ghcr.io/<owner>/orc:<version> for amd64 and
 # arm64, plus `latest` for a release that is not a prerelease.
@@ -40,12 +38,6 @@ on:
     paths:
       - ".github/workflows/publish.yml"
       - "rust/tools/release/**"
-      - "rust/desktop/forge.config.ts"
-      - "rust/desktop/makers/**"
-      - "rust/desktop/scripts/prepare-package.mjs"
-      - "rust/desktop/package.json"
-      - "rust/desktop/src/main/updater.ts"
-      - "rust/desktop/src/main/update-feed.ts"
       - "rust/docker/**"
 
 permissions:
@@ -139,213 +131,16 @@ jobs:
           echo "Releasing $TAG."
           echo "release=true" >> "$GITHUB_OUTPUT"
 
-  windows:
-    name: Build Windows installer
-    needs: prepare
-    # A push that changes no version needs no build.
-    if: needs.prepare.outputs.release == 'true' || github.event_name == 'pull_request'
-    runs-on: windows-latest
-    timeout-minutes: 45
-    env:
-      CARGO_TERM_COLOR: always
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-
-      # Built dependencies only; saved on main only (see test.yml).
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          cache-bin: false
-          save-if: ${{ github.event_name != 'pull_request' }}
-
-      # Node 24: Electron Forge 7 cannot package on Node 26 (see
-      # rust/desktop/scripts/prepare-package.mjs).
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: rust/desktop/package-lock.json
-
-      - name: Install
-        working-directory: rust/desktop
-        run: npm ci --no-audit --no-fund
-
-      # premake builds the release orcd, then Forge
-      # packages the app and builds the installer (rust/desktop/makers).
-      - name: Make
-        working-directory: rust/desktop
-        env:
-          # The repository the app's updater looks in (vite.main.config.ts).
-          ORC_RELEASE_REPO: ${{ github.repository }}
-        run: npm run make
-
-      - name: Check the updater is built in
-        shell: bash
-        run: grep -q "$GITHUB_REPOSITORY" rust/desktop/.vite/build/main.js
-
-      # The size trims: no Node runtime or ACP adapter (orcd drives Claude Code
-      # itself) and one Chromium locale.
-      - name: Check the package
-        shell: bash
-        run: |
-          set -euo pipefail
-          app=rust/desktop/out/orc-win32-x64
-          resources="$app/resources"
-          test -f "$resources/orcd.exe"
-          test ! -e "$resources/acp-runtime"
-          test "$(ls "$app/locales")" = "en-US.pak"
-          reported="$("$resources/orcd.exe" --version)"
-          echo "$reported"
-          test "$reported" = "orcd $VERSION"
-          du -sh "$app"
-
-      # The installer, its checksum, and the updater's feed: latest.yml and the
-      # installer's blockmap (which lets an update download only what changed).
-      - name: Collect the installer
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir dist
-          name="orc-$VERSION-windows-x64-setup.exe"
-          mv "rust/desktop/out/make/$name" "rust/desktop/out/make/$name.blockmap" dist/
-          (cd dist && sha256sum "$name" > "$name.sha256")
-          node rust/tools/release/feed.mjs "dist/$name" "$VERSION"
-          ls -l dist
-          cat dist/*.sha256
-
-      # Install it the way a user would (silently, per user) and check the
-      # installed daemon's Claude Code driver (`orcd claude-acp`, which the
-      # daemon runs for a chat) answers ACP. Claude Code is not needed for that.
-      - name: Install
-        shell: pwsh
-        run: |
-          $setup = Resolve-Path "dist/orc-$env:VERSION-windows-x64-setup.exe"
-          $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "the installer exited $($p.ExitCode)" }
-          $dir = Join-Path $env:LOCALAPPDATA 'Programs\orc'
-          foreach ($f in 'orc.exe', 'resources\orcd.exe', 'Uninstall orc.exe') {
-            if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
-          }
-          "INSTALLED=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-      - name: ACP smoke test
-        shell: bash
-        run: |
-          set -euo pipefail
-          dir="$(cygpath -u "$INSTALLED")"
-          request='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
-          reply="$(echo "$request" | timeout 60 "$dir/resources/orcd.exe" claude-acp | head -n 1 || true)"
-          echo "$reply" | head -c 400; echo
-          echo "$reply" | grep -q '"name":"orcd-claude"'
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: orc-windows-x64
-          path: dist/*
-          if-no-files-found: error
-          retention-days: ${{ github.event_name == 'pull_request' && 3 || 30 }}
-
-  linux:
-    name: Build Linux app
-    needs: prepare
-    # A push that changes no version needs no build.
-    if: needs.prepare.outputs.release == 'true' || github.event_name == 'pull_request'
-    # The oldest supported Ubuntu: an AppImage runs on systems with this glibc
-    # or newer.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    env:
-      CARGO_TERM_COLOR: always
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-
-      # Built dependencies only; saved on main only (see test.yml).
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-          cache-bin: false
-          save-if: ${{ github.event_name != 'pull_request' }}
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: rust/desktop/package-lock.json
-
-      - name: Install
-        working-directory: rust/desktop
-        run: npm ci --no-audit --no-fund
-
-      # premake builds the release orcd, then Forge packages the app and
-      # builds the AppImage (rust/desktop/makers/maker-appimage.ts).
-      - name: Make
-        working-directory: rust/desktop
-        env:
-          # The repository the app's updater looks in (vite.main.config.ts).
-          ORC_RELEASE_REPO: ${{ github.repository }}
-        run: npm run make
-
-      - name: Check the updater is built in
-        run: grep -q "$GITHUB_REPOSITORY" rust/desktop/.vite/build/main.js
-
-      # The AppImage unpacked (no FUSE needed), as it runs: the daemon reports
-      # this version, one Chromium locale ships, and the daemon's Claude Code
-      # driver answers ACP. Claude Code is not needed for that.
-      - name: Check the package
-        run: |
-          set -euo pipefail
-          name="orc-$VERSION-linux-x86_64.AppImage"
-          image="$PWD/rust/desktop/out/make/$name"
-          test -x "$image"
-          mkdir -p "$RUNNER_TEMP/appimage"
-          (cd "$RUNNER_TEMP/appimage" && "$image" --appimage-extract > /dev/null)
-          root="$RUNNER_TEMP/appimage/squashfs-root"
-          test -x "$root/orc"
-          test ! -e "$root/resources/acp-runtime"
-          test "$(ls "$root/locales")" = "en-US.pak"
-          reported="$("$root/resources/orcd" --version)"
-          echo "$reported"
-          test "$reported" = "orcd $VERSION"
-          request='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
-          reply="$(echo "$request" | timeout 60 "$root/resources/orcd" claude-acp | head -n 1 || true)"
-          echo "$reply" | head -c 400; echo
-          echo "$reply" | grep -q '"name":"orcd-claude"'
-          du -sh "$image"
-
-      # The AppImage, its checksum, and the updater's feed (latest-linux.yml).
-      # The AppImage carries its own blockmap.
-      - name: Collect the AppImage
-        run: |
-          set -euo pipefail
-          mkdir dist
-          name="orc-$VERSION-linux-x86_64.AppImage"
-          mv "rust/desktop/out/make/$name" dist/
-          (cd dist && sha256sum "$name" > "$name.sha256")
-          node rust/tools/release/feed.mjs "dist/$name" "$VERSION"
-          ls -l dist
-          cat dist/*.sha256
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: orc-linux-x64
-          path: dist/*
-          if-no-files-found: error
-          retention-days: ${{ github.event_name == 'pull_request' && 3 || 30 }}
-
   rune:
-    name: Rune app
+    name: Desktop app
     needs: prepare
+    # A push that changes no version needs no build; rune.yml runs itself on pull requests.
     if: needs.prepare.outputs.release == 'true'
     uses: ./.github/workflows/rune.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
 
-  # Building it also pushes it, so unlike the apps it waits for the tests. Pull
+  # Building it also pushes it, so unlike the app it waits for the tests. Pull
   # requests build both platforms without pushing.
   image:
     name: Publish server image
@@ -403,84 +198,9 @@ jobs:
             org.opencontainers.image.description=orcd, the orc daemon, for a server
             org.opencontainers.image.licenses=Apache-2.0
 
-  release:
-    name: Publish GitHub release
-    needs: [prepare, test, windows, linux]
-    if: needs.prepare.outputs.release == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.sha }}
-          fetch-depth: 0
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: orc-*
-          merge-multiple: true
-          path: dist
-
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          SHA: ${{ needs.prepare.outputs.sha }}
-          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
-        run: |
-          set -euo pipefail
-          cat > notes.md <<EOF
-          orc $VERSION, the orc desktop app.
-
-          **Windows x64:** download and run \`orc-$VERSION-windows-x64-setup.exe\`. It installs for your user only (no admin prompt), by default into \`%LOCALAPPDATA%\\Programs\\orc\`, with Start menu and desktop shortcuts and an uninstaller. The installer is unsigned, so Windows SmartScreen asks for confirmation ("More info" → "Run anyway").
-
-          **Linux x64:** download \`orc-$VERSION-linux-x86_64.AppImage\`, make it executable (\`chmod +x\`) and run it; nothing to install. Keep it somewhere stable, such as \`~/Applications\`. It needs FUSE 2 (\`libfuse2\` / \`fuse2\`), or run it with \`--appimage-extract-and-run\`.
-
-          orc keeps itself up to date (on Windows from 0.2.0, on Linux from its first AppImage): it downloads new releases in the background and offers "Restart to update" in the sidebar.
-
-          orc drives your own Claude Code: install it and sign in first (\`claude\` on PATH or \`~/.local/bin/claude\`). Its state lives in \`~/.orc\`.
-          EOF
-          args=(--repo "$GITHUB_REPOSITORY" --target "$SHA" --title "orc $VERSION" --notes-file notes.md)
-          [ "$PRERELEASE" = "true" ] && args+=(--prerelease) || args+=(--latest=false)
-          # The changes: this version's rust/CHANGELOG.md section, which the
-          # release pull request wrote (version.yml), or else GitHub's
-          # notes since the previous orc release, when there is one.
-          changes="$(awk -v v="$VERSION" '
-            /^## / { if (found) exit; if (index($0, "## [" v "]") == 1 || index($0, "## " v " ") == 1) { found = 1; next } }
-            found' rust/CHANGELOG.md 2>/dev/null || true)"
-          previous="$(git tag --list 'orc-v*' --sort=-v:refname | grep -vx "$TAG" | head -n 1 || true)"
-          if [ -n "${changes//[[:space:]]/}" ]; then
-            printf '\n## Changes\n%s\n' "$changes" >> notes.md
-          elif [ -n "$previous" ]; then
-            args+=(--generate-notes --notes-start-tag "$previous")
-          fi
-          gh release create "$TAG" "${args[@]}" dist/*
-
-      # version.yml opens no further release pull request while a merged
-      # one is still labelled pending, so mark the one this release came from.
-      - name: Mark the release pull request released
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ needs.prepare.outputs.sha }}
-        run: |
-          set -euo pipefail
-          prs="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
-            --jq '.[] | select(.merged_at != null) | select(any(.labels[]; .name == "autorelease: pending")) | .number')"
-          for pr in $prs; do
-            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/labels" -f "labels[]=autorelease: tagged" > /dev/null
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$pr/labels/autorelease:%20pending" > /dev/null
-            echo "Marked #$pr released."
-          done
-
-  # The Rune app's own release. Its updater takes only orc-rune-v* tags, and
-  # orc's only orc-v*, so neither app is offered the other. If this fails, orc is
-  # out all the same: run the failed jobs again.
+  # The app's release. Installed apps update from orc-rune-v* tags only.
   release-rune:
-    name: Publish GitHub release (Rune app)
+    name: Publish GitHub release (desktop app)
     needs: [prepare, test, rune]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
@@ -502,12 +222,77 @@ jobs:
         run: |
           set -euo pipefail
           cat > notes.md <<EOF
-          orc-rune $VERSION, a trial of the orc desktop app drawn natively with [Rune](https://github.com/anomalyco/rune) instead of Electron. For testing; the normal app is [orc $VERSION](https://github.com/$GITHUB_REPOSITORY/releases/tag/orc-v$VERSION), which has the changes.
+          orc $VERSION, the desktop app. The changes are in [orc $VERSION](https://github.com/$GITHUB_REPOSITORY/releases/tag/orc-v$VERSION).
 
-          **Windows x64:** download and run \`orc-rune-$VERSION-windows-x64-setup.exe\`. It installs beside orc, for your user only, and keeps itself up to date from the orc-rune releases. The installer is unsigned, so Windows SmartScreen asks for confirmation ("More info" → "Run anyway").
+          **Windows x64:** download and run \`orc-rune-$VERSION-windows-x64-setup.exe\`. It installs for your user only (no admin prompt) and keeps itself up to date. The installer is unsigned, so Windows SmartScreen asks for confirmation ("More info" → "Run anyway").
 
-          Both apps show the same chats, from \`~/.orc\`. Settings, board ideas and saved servers are each app's own.
+          orc drives your own Claude Code: install it and sign in first (\`claude\` on PATH or \`~/.local/bin/claude\`). Its state lives in \`~/.orc\`.
           EOF
           args=(--repo "$GITHUB_REPOSITORY" --target "$SHA" --title "orc-rune $VERSION" --notes-file notes.md)
           [ "$PRERELEASE" = "true" ] && args+=(--prerelease) || args+=(--latest=false)
           gh release create "orc-rune-v$VERSION" "${args[@]}" dist/*
+
+  # The version's release, with the changes. Last, so a version counts as released
+  # only once its app is out.
+  release:
+    name: Publish GitHub release
+    needs: [prepare, test, release-rune]
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          orc $VERSION.
+
+          **Desktop app (Windows x64):** download it from [orc-rune $VERSION](https://github.com/$GITHUB_REPOSITORY/releases/tag/orc-rune-v$VERSION). An installed one updates itself.
+
+          **Server (Docker):** \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/orc:$VERSION\`.
+          EOF
+          args=(--repo "$GITHUB_REPOSITORY" --target "$SHA" --title "orc $VERSION" --notes-file notes.md)
+          [ "$PRERELEASE" = "true" ] && args+=(--prerelease) || args+=(--latest=false)
+          # The changes: this version's rust/CHANGELOG.md section, which the
+          # release pull request wrote (version.yml), or else GitHub's
+          # notes since the previous orc release, when there is one.
+          changes="$(awk -v v="$VERSION" '
+            /^## / { if (found) exit; if (index($0, "## [" v "]") == 1 || index($0, "## " v " ") == 1) { found = 1; next } }
+            found' rust/CHANGELOG.md 2>/dev/null || true)"
+          previous="$(git tag --list 'orc-v*' --sort=-v:refname | grep -vx "$TAG" | head -n 1 || true)"
+          if [ -n "${changes//[[:space:]]/}" ]; then
+            printf '\n## Changes\n%s\n' "$changes" >> notes.md
+          elif [ -n "$previous" ]; then
+            args+=(--generate-notes --notes-start-tag "$previous")
+          fi
+          gh release create "$TAG" "${args[@]}"
+
+      # version.yml opens no further release pull request while a merged
+      # one is still labelled pending, so mark the one this release came from.
+      - name: Mark the release pull request released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          prs="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+            --jq '.[] | select(.merged_at != null) | select(any(.labels[]; .name == "autorelease: pending")) | .number')"
+          for pr in $prs; do
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/labels" -f "labels[]=autorelease: tagged" > /dev/null
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$pr/labels/autorelease:%20pending" > /dev/null
+            echo "Marked #$pr released."
+          done

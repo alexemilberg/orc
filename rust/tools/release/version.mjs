@@ -5,11 +5,10 @@
 //   node rust/tools/release/version.mjs check [--tag orc-vX.Y.Z] [--github-output]
 //   node rust/tools/release/version.mjs set <X.Y.Z[-pre]>
 //
-// `check` fails unless rust/Cargo.toml, rust/Cargo.lock and rust/desktop's
-// package.json and package-lock.json all carry the same version, and (with
-// --tag) the tag names it. --github-output also writes version, tag and
-// prerelease to $GITHUB_OUTPUT for the release workflow. `set` rewrites all
-// four; commit them and merge to main to release (see rust/README.md).
+// `check` fails unless rust/Cargo.toml and rust/Cargo.lock carry the same
+// version, and (with --tag) the tag names it. --github-output also writes version, tag and
+// prerelease to $GITHUB_OUTPUT for the release workflow. `set` rewrites
+// both; commit them and merge to main to release (see rust/README.md).
 
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -20,8 +19,6 @@ const rustDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const paths = {
 	cargoToml: join(rustDir, "Cargo.toml"),
 	cargoLock: join(rustDir, "Cargo.lock"),
-	packageJson: join(rustDir, "desktop", "package.json"),
-	packageLock: join(rustDir, "desktop", "package-lock.json"),
 };
 const read = () => Object.fromEntries(Object.entries(paths).map(([key, file]) => [key, readFileSync(file, "utf8")]));
 

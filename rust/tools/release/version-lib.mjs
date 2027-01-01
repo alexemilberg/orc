@@ -1,8 +1,7 @@
 // Pure helpers for orc's version (no file or process access, so
-// they are unit-tested directly). The version lives in four places that must
-// agree: the cargo workspace's [workspace.package] version, the workspace
-// crates' entries in Cargo.lock, and rust/desktop's package.json and
-// package-lock.json. Releases are tagged orc-v<version>, a namespace apart
+// they are unit-tested directly). The version lives in two places that must
+// agree: the cargo workspace's [workspace.package] version and the workspace
+// crates' entries in Cargo.lock. Releases are tagged orc-v<version>, a namespace apart
 // from the fork's v<version> desktop releases.
 
 export const TAG_PREFIX = "orc-v";
@@ -93,40 +92,6 @@ export function setLockVersions(cargoLock, version) {
 	return out + cargoLock.slice(cursor);
 }
 
-/** package.json and package-lock.json carry the version at the top and on the root package. */
-export function readNpmVersions(packageJson, packageLock) {
-	const pkg = JSON.parse(packageJson);
-	const lock = JSON.parse(packageLock);
-	return { packageJson: pkg.version, packageLock: lock.version, packageLockRoot: lock.packages?.[""]?.version };
-}
-
-// Rewrites only the version values, so the files keep their formatting.
-function replaceJsonVersion(text, version, occurrences) {
-	let seen = 0;
-	const out = text.replace(/^(\t+|\s+)"version": "[^"]*"/gm, (line, indent) => {
-		seen += 1;
-		return seen <= occurrences ? `${indent}"version": "${version}"` : line;
-	});
-	if (seen < occurrences) throw new Error(`expected ${occurrences} version fields, found ${seen}`);
-	return out;
-}
-
-export function setPackageJsonVersion(packageJson, version) {
-	const out = replaceJsonVersion(packageJson, version, 1);
-	if (JSON.parse(out).version !== version) throw new Error("package.json: the first version field is not the package's");
-	return out;
-}
-
-export function setPackageLockVersion(packageLock, version) {
-	// The top-level "version", then packages[""]'s, come first in npm's layout.
-	const out = replaceJsonVersion(packageLock, version, 2);
-	const lock = JSON.parse(out);
-	if (lock.version !== version || lock.packages?.[""]?.version !== version) {
-		throw new Error("package-lock.json: unexpected layout, the root versions did not change");
-	}
-	return out;
-}
-
 /**
  * Every place the version lives and what it says there. `problems` is empty
  * when they all agree with the cargo workspace version.
@@ -140,12 +105,6 @@ export function checkVersions(files) {
 	for (const [name, v] of Object.entries(lock)) {
 		if (v !== version) problems.push(`Cargo.lock: ${name} is ${v}, expected ${version} (run cargo build, or the set command)`);
 	}
-	const npm = readNpmVersions(files.packageJson, files.packageLock);
-	if (npm.packageJson !== version) problems.push(`desktop/package.json is ${npm.packageJson}, expected ${version}`);
-	if (npm.packageLock !== version) problems.push(`desktop/package-lock.json is ${npm.packageLock}, expected ${version}`);
-	if (npm.packageLockRoot !== version) {
-		problems.push(`desktop/package-lock.json packages[""] is ${npm.packageLockRoot}, expected ${version}`);
-	}
 	return { version, problems };
 }
 
@@ -154,7 +113,5 @@ export function setVersions(files, version) {
 	return {
 		cargoToml: setCargoVersion(files.cargoToml, version),
 		cargoLock: setLockVersions(files.cargoLock, version),
-		packageJson: setPackageJsonVersion(files.packageJson, version),
-		packageLock: setPackageLockVersion(files.packageLock, version),
 	};
 }

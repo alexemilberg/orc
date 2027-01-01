@@ -22,7 +22,7 @@ const CHECK_EVERY: u64 = 4 * 60 * 60 * 1000;
 const LOG_LIMIT: u64 = 1024 * 1024;
 /// Off: a new version is only told of, until the user asks for it.
 const AUTO: &str = "orc.auto-update";
-/// Apart from the Electron app's `orc-v`, so that neither app offers the other's releases.
+/// Not `orc-v`: those releases have the changes and no installer.
 const TAG_PREFIX: &str = "orc-rune-v";
 /// What electron-builder names the Windows feed; a release without it has no installer to offer.
 const FEED: &str = "latest.yml";
