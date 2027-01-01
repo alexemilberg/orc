@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.57.0](https://github.com/alexemilberg/orc/compare/orc-v0.56.0...orc-v0.57.0) (2027-01-01)
+
+
+### Features
+
+* **desktop-rune:** colour Archive and Done under the pointer ([e71c1ed](https://github.com/alexemilberg/orc/commit/e71c1edf7f684e238b940588aaf0199f21143fd0))
+* **desktop-rune:** colour Archive and Done under the pointer ([3e2d157](https://github.com/alexemilberg/orc/commit/3e2d1575f3b322bf268dc72affa04aad24338721))
+
 ## [0.56.0](https://github.com/alexemilberg/orc/compare/orc-v0.55.1...orc-v0.56.0) (2027-01-01)
 
 
