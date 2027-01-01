@@ -27,6 +27,11 @@ const talk = (activities: ConversationActivity[], background?: ConversationSnaps
 });
 
 describe("runningWork", () => {
+	it("has no step to go to for what a sub-agent runs after its turn", () => {
+		const [work] = runningWork(talk([act("ls", "command", "running", 1, { toolCallId: "s1", parentToolCallId: "t1" })]));
+		expect(work).toMatchObject({ name: "ls", activityId: undefined });
+	});
+
 	it("lists commands and agents, but not what ended, thinks or waits for a yes", () => {
 		const work = runningWork(
 			talk([

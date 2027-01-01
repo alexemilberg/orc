@@ -3122,6 +3122,96 @@ async fn resolve_first_pending(d: &Daemon, sid: &str, decision: &str) -> Value {
     approval
 }
 
+/// A sub-agent is known by the call that started it, and what it does and
+/// says after the turn is kept too.
+async fn sub_agent_works_on(d: &Daemon, sid: &str) -> (Value, Vec<Value>) {
+    let find = |conv: &Value| {
+        let all = conv["activities"].as_array().unwrap().iter();
+        all.clone()
+            .find(|a| a["detail"]["agent"].is_object())
+            .cloned()
+    };
+    wait_for(d, sid, "the turn's end with the agent at work", |c| {
+        turn_states(c).last().is_some_and(|s| s == "completed")
+            && find(c).is_some_and(|a| a["detail"]["agent"]["state"] == "running")
+    })
+    .await;
+    let conv = wait_for(d, sid, "the agent's end", |c| {
+        find(c).is_some_and(|a| a["detail"]["agent"]["state"] == "completed")
+    })
+    .await;
+    let agent = find(&conv).unwrap();
+    let all = conv["activities"].as_array().unwrap().iter();
+    let steps = all
+        .filter(|a| a["detail"]["parentToolCallId"] == agent["detail"]["toolCallId"])
+        .cloned()
+        .collect();
+    assert!(agent["detail"]["agent"]["endedAt"].is_string(), "{agent}");
+    (agent, steps)
+}
+
+#[tokio::test]
+async fn sub_agents_are_followed_after_their_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let d = Daemon::start_in(home.path().join("orcd"), native_claude()).await;
+    let project_id = project(&d, work.path(), "helpers").await;
+    let sid = spawn_chat(&d, &project_id, "delegate it").await;
+    let (agent, steps) = sub_agent_works_on(&d, &sid).await;
+    assert_eq!(agent["summary"], "Look around");
+    let about = &agent["detail"]["agent"];
+    assert_eq!(about["type"], "Explore");
+    assert_eq!(about["model"], "claude-haiku-5-5");
+    assert_eq!(about["report"], "Only a README.");
+    let (words, steps): (Vec<Value>, Vec<Value>) = steps
+        .into_iter()
+        .partition(|s| s["detail"]["toolCallId"].is_null());
+    let of: Vec<_> = words
+        .iter()
+        .map(|w| (&w["activityKind"], &w["detail"]["text"]))
+        .collect();
+    assert_eq!(
+        json!(of),
+        json!([
+            ["reasoning", "There is a README."],
+            ["agent_message", "I will read the README."]
+        ])
+    );
+    let conv = conversation(&d, &sid).await;
+    assert_eq!(texts(&conv, "assistant"), ["An agent is on it."]);
+    let of: Vec<_> = steps
+        .iter()
+        .map(|s| (&s["summary"], &s["status"]))
+        .collect();
+    assert_eq!(
+        json!(of),
+        json!([["ls", "completed"], ["cat README.md", "completed"]])
+    );
+    assert!(steps[0]["turnId"].is_string());
+    assert!(steps[1]["turnId"].is_null(), "it came after the turn");
+}
+
+#[tokio::test]
+async fn codexs_sub_agents_are_followed_after_their_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let codex = tempfile::tempdir().unwrap();
+    let d = Daemon::start_in(home.path().join("orcd"), native_codex(codex.path())).await;
+    let project_id = project(&d, work.path(), "helpers").await;
+    let sid = spawn_harness_chat(&d, &project_id, "codex", json!({})).await;
+    assert_eq!(send(&d, &sid, "delegate").await, StatusCode::ACCEPTED);
+    let (agent, steps) = sub_agent_works_on(&d, &sid).await;
+    let about = &agent["detail"]["agent"];
+    assert_eq!(about["name"], "Atlas");
+    assert_eq!(about["type"], "worker");
+    assert_eq!(about["report"], "Tests pass.");
+    assert_eq!(agent["detail"]["text"], "Run the tests");
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert_eq!(steps[1]["detail"]["text"], "Tests pass.");
+    assert_eq!(steps[0]["summary"], "cargo test");
+    assert_eq!(steps[0]["status"], "completed");
+}
+
 /// A command started in the background ends as a tool call at once, so the
 /// conversation says by itself what still runs, for as long as it does.
 #[tokio::test]

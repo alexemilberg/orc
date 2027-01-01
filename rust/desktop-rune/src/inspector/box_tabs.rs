@@ -6,7 +6,7 @@ use std::rc::Rc;
 use rune::{Cx, El, ScrollSpec, Tx, col, row};
 
 use crate::app::App;
-use crate::chat;
+use crate::chat::{self, sub_agents::is_late_step};
 use crate::composer::Over;
 use crate::icons;
 use crate::sidebar;
@@ -39,7 +39,7 @@ struct Running {
     key: String,
     agent: bool,
     name: String,
-    /// The step that started it, to go to.
+    /// The step that started it, to go to. None for what a sub-agent does after its turn, which the chat does not show.
     step: Option<String>,
     /// Since when, in epoch milliseconds.
     since: i64,
@@ -90,18 +90,19 @@ fn running(c: &Conversation) -> Vec<Running> {
     let asks = c.activities.iter().filter(|a| a.activity_kind == "approval" && a.status == "pending");
     let waiting: HashSet<&str> = asks.filter_map(|a| detail(a, "toolCallId")).collect();
     let since = |at: &str| time::parse_ms(at).unwrap_or_default();
+    let step = |a: &Activity| (!is_late_step(a)).then(|| a.id.clone());
     let steps = c.activities.iter().filter(|a| a.status == "running").filter_map(|a| {
         // An agent at work is kept with the reasoning, where only it is a tool call.
         let call = detail(a, "toolCallId");
         let agent = a.activity_kind == "reasoning" && call.is_some();
         let runs = (agent || a.activity_kind == "command") && !call.is_some_and(|call| waiting.contains(call));
-        runs.then(|| Running { key: a.id.clone(), agent, name: a.summary.clone(), step: Some(a.id.clone()), since: since(&a.created_at), background: false })
+        runs.then(|| Running { key: a.id.clone(), agent, name: a.summary.clone(), step: step(a), since: since(&a.created_at), background: false })
     });
     let behind = c.background.iter().map(|b| Running {
         key: format!("background {}", b.id),
         agent: b.kind == "agent",
         name: b.command.as_ref().unwrap_or(&b.description).clone(),
-        step: b.tool_call_id.as_deref().and_then(|call| c.activities.iter().find(|a| a.activity_kind != "approval" && detail(a, "toolCallId") == Some(call))).map(|a| a.id.clone()),
+        step: b.tool_call_id.as_deref().and_then(|call| c.activities.iter().find(|a| a.activity_kind != "approval" && detail(a, "toolCallId") == Some(call))).and_then(step),
         since: since(&b.started_at),
         background: true,
     });
@@ -284,6 +285,12 @@ mod tests {
         assert_eq!(rows, [("npm run dev", Some("serve"), false, true), ("cargo test", Some("cargo test"), false, false), ("review", Some("review"), true, false)]);
         assert_eq!(all.iter().map(Running::shows_at).collect::<Vec<_>>(), [2000, 4000 + LASTS_MS, 9000], "only a command waits to be shown");
         assert_eq!(running_help(&all.iter().collect::<Vec<_>>()), "Running: 1 agent, 2 commands");
+    }
+
+    #[test]
+    fn what_a_sub_agent_runs_after_its_turn_has_no_step_to_go_to() {
+        let c = talk(json!([act("ls", "command", "running", 1, json!({"toolCallId": "s1", "parentToolCallId": "t1"}))]), json!([]));
+        assert_eq!(running(&c).iter().map(|r| (r.name.as_str(), r.step.as_deref())).collect::<Vec<_>>(), [("ls", None)]);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import type { ConversationActivity, ConversationMessage, ConversationSnapshot, ConversationTurn } from "../../shared/bridge";
 import { editedPaths } from "./inspector";
+import { isLateStep } from "./sub-agents";
 
 export type TimelineItem =
 	| { key: string; at: number; kind: "message"; message: ConversationMessage }
@@ -14,7 +15,8 @@ export type TimelineItem =
  * of that turn's output, but the agent reads it only when its own turn
  * starts. So the user's message sits right before its turn's first reply,
  * a started turn with no reply yet keeps it at the bottom, and a message
- * still waiting is left out (see `queuedMessages`).
+ * still waiting is left out (see `queuedMessages`). So is what a sub-agent
+ * did after the turn that started it.
  */
 export function buildTimeline(conversation: ConversationSnapshot | null): TimelineItem[] {
 	if (!conversation) return [];
@@ -22,7 +24,7 @@ export function buildTimeline(conversation: ConversationSnapshot | null): Timeli
 	const queued = (m: ConversationMessage) => m.role === "user" && m.turnId !== undefined && states.get(m.turnId) === "queued";
 	const items: TimelineItem[] = [
 		...conversation.messages.filter((m) => !queued(m)).map((m): TimelineItem => ({ key: m.id, at: m.sequence, kind: "message", message: m })),
-		...conversation.activities.map((a): TimelineItem => ({ key: a.id, at: a.sequence, kind: "activity", activity: a })),
+		...conversation.activities.filter((a) => !isLateStep(a)).map((a): TimelineItem => ({ key: a.id, at: a.sequence, kind: "activity", activity: a })),
 	];
 	// Where each turn's agent output begins.
 	const firstReply = new Map<string, number>();

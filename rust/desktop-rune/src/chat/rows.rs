@@ -35,6 +35,8 @@ pub struct Rows<'a> {
     /// The window it is in, for what opens over it.
     pub(super) window: &'a str,
     pub(super) look: Look,
+    /// What its scrolling column is named after: the chat, or a sub-agent in it.
+    pub(super) column: &'a str,
     /// The chat's agent by name.
     pub agent: String,
 }
@@ -47,7 +49,7 @@ impl<'a> Rows<'a> {
     pub fn with(app: &'a App, t: &'a Rc<Theme>, window: &'a str, chat: &'a str, look: Look) -> Self {
         let bot = crate::bots::agent_name(app, chat).map(str::to_owned);
         let agent = bot.unwrap_or_else(|| app.data.session(chat).map_or_else(|| "Claude Code".into(), super::agent_name));
-        Self { app, t, chat, window, look, agent }
+        Self { app, t, chat, window, look, column: chat, agent }
     }
 
     /// An entry without the rows it opens to, which follow it in the list.
@@ -129,7 +131,7 @@ impl<'a> Rows<'a> {
     // ── What opens ──
 
     pub(super) fn toggler(&self, key: &str) -> impl Fn(&mut App, &mut Tx) + 'static {
-        let (chat, key, viewport) = (self.chat.to_owned(), key.to_owned(), super::transcript::viewport_key(self.window, self.chat));
+        let (chat, key, viewport) = (self.chat.to_owned(), key.to_owned(), super::transcript::viewport_key(self.window, self.column));
         move |app, tx| {
             app.chat.toggle(&chat, &key);
             // Opened at the end of the chat, it unfolds down from its row instead of pushing the row up.

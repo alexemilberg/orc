@@ -1,5 +1,6 @@
 //! The details rail beside a chat, and the files, diffs and commits its tabs show.
 
+mod activity;
 mod box_tabs;
 mod changes;
 mod code;
@@ -26,7 +27,7 @@ mod rail;
 mod rail_prefs;
 mod settings_view;
 mod sheet;
-mod time;
+pub mod time;
 mod tree;
 mod workspace;
 
@@ -197,12 +198,13 @@ pub fn resizing(app: &App) -> bool {
     app.inspector.resizing
 }
 
-/// What a chat's file, diff or commit tab shows.
-pub fn tab_view(app: &App, _: &mut Cx<App>, ui: &mut Ui, chat: &str, tab: &Tab) -> El {
+/// What a chat's file, diff, commit or agent tab shows.
+pub fn tab_view(app: &App, cx: &mut Cx<App>, ui: &mut Ui, chat: &str, tab: &Tab) -> El {
     match tab {
         Tab::Diff { .. } => diff::view(app, ui, chat, tab),
         Tab::Commit { .. } => commit::view(app, ui, chat, tab),
         Tab::File { .. } => file::view(app, ui, chat, tab),
+        Tab::Agent { id, .. } => chat::agent::view(app, cx, ui, chat, id),
     }
 }
 

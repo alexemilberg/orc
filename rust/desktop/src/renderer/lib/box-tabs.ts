@@ -1,4 +1,5 @@
 import type { ConversationSnapshot } from "../../shared/bridge";
+import { isLateStep } from "./sub-agents";
 
 /** What the Running tab on a chat's message box lists. */
 
@@ -9,7 +10,7 @@ export interface RunningWork {
 	key: string;
 	kind: "agent" | "command";
 	name: string;
-	/** Its step in the chat, to scroll to. */
+	/** Its step in the chat, to scroll to. None for what a sub-agent does after its turn, which the chat does not show. */
 	activityId?: string;
 	/** Epoch ms. */
 	since: number;
@@ -33,7 +34,7 @@ export function runningWork(conversation: ConversationSnapshot | null): RunningW
 		const agent = a.activityKind === "reasoning" && call !== undefined;
 		if (!agent && a.activityKind !== "command") continue;
 		if (call !== undefined && waiting.has(call)) continue;
-		work.push({ key: a.id, kind: agent ? "agent" : "command", name: a.summary, activityId: a.id, since: epoch(a.createdAt), background: false });
+		work.push({ key: a.id, kind: agent ? "agent" : "command", name: a.summary, activityId: isLateStep(a) ? undefined : a.id, since: epoch(a.createdAt), background: false });
 	}
 	for (const task of conversation.background ?? []) {
 		const step = task.toolCallId ? activities.find((a) => a.activityKind !== "approval" && a.detail?.toolCallId === task.toolCallId) : undefined;
@@ -41,7 +42,7 @@ export function runningWork(conversation: ConversationSnapshot | null): RunningW
 			key: `background ${task.id}`,
 			kind: task.kind === "agent" ? "agent" : "command",
 			name: task.command ?? task.description,
-			activityId: step?.id,
+			activityId: step && !isLateStep(step) ? step.id : undefined,
 			since: epoch(task.startedAt),
 			background: true,
 		});

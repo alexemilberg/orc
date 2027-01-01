@@ -37,6 +37,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, ui: &mut Ui, id: &str) -> El {
                 (super::tabs::Tab::Diff { display, .. }, Some(scope)) => format!("{display}, {scope}"),
                 (super::tabs::Tab::Diff { display, .. } | super::tabs::Tab::File { display, .. }, _) => display.clone(),
                 (super::tabs::Tab::Commit { subject, .. }, _) => subject.clone(),
+                (super::tabs::Tab::Agent { title, .. }, _) => title.clone(),
             };
             body = body.child(chat.inert()).child(
                 col()

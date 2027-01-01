@@ -19,6 +19,7 @@ use crate::bot;
 use crate::chat;
 use crate::convert::{Converter, text_content, tool_name};
 use crate::files;
+use crate::helpers::Helpers;
 use crate::rpc::{
     AUTH_REQUIRED, Answer, INVALID_PARAMS, Incoming, METHOD_NOT_FOUND, Peer, RESOURCE_NOT_FOUND,
     RpcError, write_lines,
@@ -94,6 +95,8 @@ struct Turn {
 struct State {
     settings: Settings,
     converter: Converter,
+    /// The sub-agents Codex started.
+    helpers: Helpers,
     turn: Option<Turn>,
     turns: u64,
     /// Prompts are numbered as they arrive, before they run: a cancel is for
@@ -204,6 +207,11 @@ impl Session {
         }
         // Sub-agents have threads of their own.
         if params["threadId"] != self.id.as_str() {
+            if self.profile == Profile::Code {
+                for update in self.state().helpers.notification(method, params) {
+                    self.update(update);
+                }
+            }
             return;
         }
         // Sent under the lock, so nothing overtakes the turn's last updates.
@@ -226,6 +234,11 @@ impl Session {
             _ => {
                 for update in state.converter.notification(method, params) {
                     self.update(update);
+                }
+                if self.profile == Profile::Code {
+                    for update in state.helpers.item(method, &params["item"]) {
+                        self.update(update);
+                    }
                 }
             }
         }
@@ -566,7 +579,11 @@ impl Session {
     /// What an approval request shows.
     fn approval(&self, method: &str, params: &Value) -> Approval {
         let item = params["itemId"].as_str().unwrap_or("");
-        let known = self.state().converter.open_call(item).cloned();
+        let known = {
+            let state = self.state();
+            let call = state.converter.open_call(item);
+            call.or_else(|| state.helpers.open_call(item)).cloned()
+        };
         let minimal = |title: &str, kind: &str| {
             let id = if item.is_empty() { "approval" } else { item };
             json!({ "toolCallId": id, "title": title, "kind": kind, "status": "pending" })
@@ -1025,6 +1042,7 @@ impl Agent {
             state: Mutex::new(State {
                 settings,
                 converter: Converter::new(cwd.clone()),
+                helpers: Helpers::new(cwd.clone()),
                 turn: None,
                 turns: 0,
                 received: 0,

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::chat::files::display_path;
+use crate::chat::sub_agents::is_late_step;
 use crate::chat::timeline::edited_paths;
 use crate::wire::{Activity, Conversation, DiffFile, PlanEntry, SessionView, Turn};
 
@@ -78,7 +79,7 @@ pub enum FeedTone {
 #[derive(Debug, PartialEq)]
 pub struct FeedEvent {
     pub key: String,
-    /// The activity to scroll to in the chat; None for a turn's end.
+    /// The activity to scroll to in the chat; None for a turn's end, and for what a sub-agent did after its turn.
     pub activity: Option<String>,
     /// `command`, `file_change`, `mcp_tool`, `approval` or `turn`.
     pub kind: String,
@@ -191,7 +192,7 @@ fn activity_event(a: &Activity) -> FeedEvent {
         ("resolved", Some(o)) => format!("{}: {}", o.name, a.summary),
         _ => format!("No decision: {}", a.summary),
     };
-    FeedEvent { key: a.id.clone(), activity: Some(a.id.clone()), kind: a.activity_kind.clone(), label, tone, at: a.created_at.clone() }
+    FeedEvent { key: a.id.clone(), activity: (!is_late_step(a)).then(|| a.id.clone()), kind: a.activity_kind.clone(), label, tone, at: a.created_at.clone() }
 }
 
 fn turn_event(turn: &Turn) -> Option<FeedEvent> {
@@ -361,6 +362,14 @@ mod tests {
         let many = talk("ready", (0..8).map(|i| act(&format!("c{i}"), i, "command", "completed", "ls", json!({}))).collect());
         let (events, total) = feed(&many);
         assert_eq!((events.len(), events[0].key.as_str(), total), (5, "c7", 8));
+    }
+
+    #[test]
+    fn a_step_the_chat_does_not_show_has_nothing_to_jump_to() {
+        let step = act("s", 1, "command", "completed", "ls", json!({"parentToolCallId": "call"}));
+        let late = Activity { id: "late".into(), sequence: 2, turn_id: None, ..step.clone() };
+        let (events, _) = feed(&talk("ready", vec![step, late]));
+        assert_eq!(events.iter().map(|e| (e.key.as_str(), e.activity.as_deref())).collect::<Vec<_>>(), [("late", None), ("s", Some("s"))]);
     }
 
     #[test]

@@ -9,6 +9,11 @@
 //! - `tool_call` / `tool_call_update` → an activity by tool kind: `execute`
 //!   is `command`, `edit`/`delete`/`move` are `file_change`, `think` is
 //!   `reasoning`, everything else `mcp_tool` (as the Go driver).
+//! - A call that runs a sub-agent carries what is known of it in
+//!   `detail.agent`, and each step of that agent the call in
+//!   `detail.parentToolCallId` (our drivers' `_meta.orc`). A sub-agent can work
+//!   on after the turn: what it does then is recorded without a turn. What it
+//!   says (`agent_message`) and thinks (`reasoning`) always is.
 //! - `plan` → one `plan` activity per turn, updated in place.
 //! - `session_info_update` → the session's name, unless the user named it.
 //! - `session/request_permission` → a pending `approval` activity; the
@@ -273,7 +278,7 @@ fn tool_status(status: Option<&str>) -> &'static str {
     }
 }
 
-fn tool_detail(call: &ToolCall) -> Value {
+fn tool_detail(call: &ToolCall, now: DateTime<Utc>) -> Value {
     let mut detail = json!({
         "toolCallId": call.tool_call_id,
         "toolKind": call.kind,
@@ -285,7 +290,62 @@ fn tool_detail(call: &ToolCall) -> Value {
         detail["diff"] = diff_stats::tool_files_value(&call.diffs);
         detail["edits"] = file_diff::tool_edits_value(&call.diffs);
     }
+    if let Some(parent) = &call.parent {
+        detail["parentToolCallId"] = json!(parent);
+    }
+    note_agent(
+        &mut detail,
+        call.agent.as_ref(),
+        tool_status(call.status.as_deref()),
+        now,
+    );
     detail
+}
+
+/// Merges what a call says of its sub-agent into the activity's detail, and
+/// notes when the agent ended: one in the background by its own state, any
+/// other with its call (`status`).
+fn note_agent(detail: &mut Value, change: Option<&Value>, status: &str, now: DateTime<Utc>) {
+    if let Some(change) = change.and_then(Value::as_object) {
+        if !detail["agent"].is_object() {
+            detail["agent"] = json!({});
+        }
+        for (key, value) in change {
+            detail["agent"][key] = value.clone();
+        }
+    }
+    let Some(agent) = detail.get_mut("agent").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let works = if agent.get("background") == Some(&json!(true)) {
+        agent.get("state") == Some(&json!("running"))
+    } else {
+        status == "running"
+    };
+    if works {
+        agent.remove("endedAt");
+    } else if !agent.contains_key("endedAt") {
+        let at = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        agent.insert("endedAt".into(), json!(at));
+    }
+}
+
+/// What a sub-agent does while no turn runs. Anything else that comes then
+/// (a cycle of the agent's own) is not recorded.
+fn late_tool(
+    c: &Connection,
+    session: &str,
+    change: &ToolCallUpdate,
+    now: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    let known = conversation::find_by_provider_item(c, session, &change.tool_call_id)?;
+    let of_agent = known.map_or(change.parent.is_some(), |a| {
+        a.detail["agent"].is_object() || a.detail["parentToolCallId"].is_string()
+    });
+    if of_agent {
+        update_tool(c, session, None, change, now)?;
+    }
+    Ok(())
 }
 
 impl Actor {
@@ -402,6 +462,8 @@ impl Actor {
         let queued: Vec<String> = self.queue.iter().map(|(turn, _)| turn.clone()).collect();
         self.commit(move |c| {
             let now = Utc::now();
+            // Those of an earlier process went with it.
+            conversation::stop_agents(c, &id, now)?;
             // Only worth saying when there was something to forget: a chat
             // reopened before its first turn (Cursor keeps no such session) is not.
             let had_turns = lost
@@ -654,6 +716,7 @@ impl Actor {
                 conversation::close_open_activities(c, turn, "cancelled", now)?;
                 conversation::finish_turn(c, turn, state, &message, code, now)?;
             }
+            conversation::stop_agents(c, &id, now)?;
             sessions::update(
                 c,
                 &id,
@@ -1277,11 +1340,52 @@ impl Actor {
             }
             _ => {}
         }
+        let sid = self.session_id.clone();
+        // Never part of the conversation, so without a turn, whenever it comes.
+        if let SessionUpdate::SubAgentText {
+            parent,
+            thought,
+            text,
+        } = &update
+        {
+            let text = text.trim().to_string();
+            if text.is_empty() {
+                return;
+            }
+            let detail = json!({ "text": text, "parentToolCallId": parent });
+            let (kind, summary) = if *thought {
+                ("reasoning", "Thinking")
+            } else {
+                ("agent_message", "Message")
+            };
+            self.commit(move |c| {
+                let activity = NewActivity {
+                    id: &new_id("act"),
+                    session_id: &sid,
+                    turn_id: None,
+                    activity_kind: kind,
+                    status: "completed",
+                    summary,
+                    detail: &detail,
+                    request_id: "",
+                    provider_item_id: "",
+                };
+                conversation::insert_activity(c, activity, Utc::now()).map(|_| ())
+            })
+            .await;
+            return;
+        }
         let Some(running) = self.running.as_mut() else {
+            let change = match update {
+                SessionUpdate::ToolCall(call) => call.into(),
+                SessionUpdate::ToolCallUpdate(change) => change,
+                _ => return,
+            };
+            self.commit(move |c| late_tool(c, &sid, &change, Utc::now()))
+                .await;
             return;
         };
         let turn = running.turn_id.clone();
-        let sid = self.session_id.clone();
 
         match update {
             SessionUpdate::AgentMessageChunk { text } => {
@@ -1378,17 +1482,23 @@ impl Actor {
                 let thought = running.thought_id.take();
                 self.commit(move |c| {
                     close_thought(c, thought)?;
-                    insert_tool(c, &sid, &turn, &call, Utc::now())
+                    insert_tool(c, &sid, Some(&turn), &call, Utc::now())
                 })
                 .await;
             }
             SessionUpdate::ToolCallUpdate(change) => {
-                running.message_id = None;
-                let thought = running.thought_id.take();
-                let finished = matches!(change.status.as_deref(), Some("completed" | "failed"));
+                // News of a sub-agent in the background does not cut the text.
+                let thought = if change.status.is_some() || change.agent.is_none() {
+                    running.message_id = None;
+                    running.thought_id.take()
+                } else {
+                    None
+                };
+                let finished = change.agent.is_some()
+                    || matches!(change.status.as_deref(), Some("completed" | "failed"));
                 let write = move |c: &Connection| {
                     close_thought(c, thought)?;
-                    update_tool(c, &sid, &turn, &change, Utc::now())
+                    update_tool(c, &sid, Some(&turn), &change, Utc::now())
                 };
                 if finished {
                     self.commit(write).await
@@ -1444,6 +1554,7 @@ impl Actor {
                 }
             }
             SessionUpdate::SessionInfo { .. }
+            | SessionUpdate::SubAgentText { .. }
             | SessionUpdate::Background(_)
             | SessionUpdate::ConfigOptions(_)
             | SessionUpdate::CurrentMode { .. }
@@ -1694,7 +1805,7 @@ fn addresses(texts: &[String]) -> String {
 pub(crate) fn insert_tool(
     c: &Connection,
     session: &str,
-    turn: &str,
+    turn: Option<&str>,
     call: &ToolCall,
     now: DateTime<Utc>,
 ) -> anyhow::Result<()> {
@@ -1708,11 +1819,11 @@ pub(crate) fn insert_tool(
         NewActivity {
             id: &new_id("act"),
             session_id: session,
-            turn_id: Some(turn),
+            turn_id: turn,
             activity_kind: tool_activity_kind(call.kind.as_deref()),
             status: tool_status(call.status.as_deref()),
             summary: &summary,
-            detail: &tool_detail(call),
+            detail: &tool_detail(call, now),
             request_id: "",
             provider_item_id: &call.tool_call_id,
         },
@@ -1724,7 +1835,7 @@ pub(crate) fn insert_tool(
 pub(crate) fn update_tool(
     c: &Connection,
     session: &str,
-    turn: &str,
+    turn: Option<&str>,
     change: &ToolCallUpdate,
     now: DateTime<Utc>,
 ) -> anyhow::Result<()> {
@@ -1740,6 +1851,8 @@ pub(crate) fn update_tool(
             raw_input: change.raw_input.clone(),
             locations: change.locations.clone().unwrap_or_default(),
             diffs: change.diffs.clone().unwrap_or_default(),
+            agent: change.agent.clone(),
+            parent: change.parent.clone(),
         };
         return insert_tool(c, session, turn, &call, now);
     };
@@ -1763,6 +1876,16 @@ pub(crate) fn update_tool(
         detail["diff"] = diff_stats::tool_files_value(diffs);
         detail["edits"] = file_diff::tool_edits_value(diffs);
     }
+    if let Some(parent) = &change.parent {
+        detail["parentToolCallId"] = json!(parent);
+    }
+    let status = change.status.as_deref().map(|s| tool_status(Some(s)));
+    note_agent(
+        &mut detail,
+        change.agent.as_ref(),
+        status.unwrap_or(&existing.status),
+        now,
+    );
     let title = change.title.as_deref().filter(|t| !t.trim().is_empty());
     let summary = title.map(|t| titled(c, session, t)).transpose()?;
     conversation::update_activity(
@@ -1773,10 +1896,7 @@ pub(crate) fn update_tool(
                 .kind
                 .as_deref()
                 .map(|k| tool_activity_kind(Some(k)).to_string()),
-            status: change
-                .status
-                .as_deref()
-                .map(|s| tool_status(Some(s)).to_string()),
+            status: status.map(str::to_string),
             summary,
             detail: Some(detail),
         },

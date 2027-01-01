@@ -503,6 +503,10 @@ export interface ConversationActivity {
 		answers?: QuestionAnswers;
 		entries?: { content: string; status: string; priority: string }[];
 		locations?: string[];
+		/** Rust-only: on a call that runs a sub-agent, what is known of it (see `sub-agents.ts`). */
+		agent?: { type?: string; name?: string; model?: string; background?: boolean; state?: string; report?: string; endedAt?: string };
+		/** Rust-only: on a sub-agent's step, the `toolCallId` of the call that started it. */
+		parentToolCallId?: string;
 		[key: string]: unknown;
 	};
 }

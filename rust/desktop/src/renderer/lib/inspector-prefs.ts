@@ -19,7 +19,7 @@ export const INSPECTOR_SECTIONS = ["status", "plan", "files", "activity", "works
 export type InspectorSection = (typeof INSPECTOR_SECTIONS)[number];
 
 /** The rail's views; the first is the default. */
-export const RAIL_TABS = ["overview", "changes", "files"] as const;
+export const RAIL_TABS = ["overview", "activity", "changes", "files"] as const;
 export type RailTab = (typeof RAIL_TABS)[number];
 
 /** The chat a rail belongs to. `createdAt` decides its default for chats from before the upgrade. */

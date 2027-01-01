@@ -85,6 +85,10 @@ pub struct Converter {
     pub launches: Vec<(Option<String>, String)>,
     /// The web pages the user wrote of or a search found.
     pub pages: Pages,
+    /// The sub-agents, by task id: the call that started each.
+    agents: HashMap<String, String>,
+    /// The calls whose sub-agents work in the background.
+    at_work: HashSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +120,8 @@ impl Converter {
             entered_plan_mode: false,
             launches: Vec::new(),
             pages: Pages::default(),
+            agents: HashMap::new(),
+            at_work: HashSet::new(),
         }
     }
 
@@ -178,7 +184,7 @@ impl Converter {
         };
         if updates
             .iter()
-            .any(|u| u["sessionUpdate"] == "agent_message_chunk")
+            .any(|u| u["sessionUpdate"] == "agent_message_chunk" && u["_meta"].is_null())
         {
             self.delivered_text = true;
         }
@@ -213,8 +219,84 @@ impl Converter {
                 };
                 vec![text_chunk("agent_message_chunk", &text)]
             }
+            Some("task_started" | "task_updated" | "task_notification") => self.on_task(message),
             _ => vec![],
         }
+    }
+
+    /// News of a sub-agent, on the call that started it (other tasks are not
+    /// shown).
+    fn on_task(&mut self, message: &Value) -> Vec<Value> {
+        let task = message["task_id"].as_str().unwrap_or("");
+        let known = self.agents.get(task).cloned();
+        if message["subtype"] == "task_started" {
+            return match known {
+                // One that had ended goes on, now in the background.
+                Some(call) if self.at_work.insert(call.clone()) => {
+                    vec![agent_update(
+                        &call,
+                        json!({ "background": true, "state": "running" }),
+                    )]
+                }
+                Some(_) => vec![],
+                None => {
+                    if message["task_type"] == "local_agent"
+                        && let Some(call) = message["tool_use_id"].as_str()
+                    {
+                        self.agents.insert(task.to_string(), call.to_string());
+                    }
+                    vec![]
+                }
+            };
+        }
+        let status = message["status"]
+            .as_str()
+            .or_else(|| message["patch"]["status"].as_str());
+        let state = match status {
+            Some("killed" | "stopped") => "stopped",
+            Some(ended @ ("completed" | "failed")) => ended,
+            _ => return vec![],
+        };
+        let Some(call) = known.filter(|call| self.at_work.remove(call)) else {
+            return vec![];
+        };
+        let mut agent = json!({ "state": state });
+        if state == "failed"
+            && let Some(why) = message["summary"].as_str().filter(|s| !s.is_empty())
+        {
+            agent["report"] = json!(why);
+        }
+        vec![agent_update(&call, agent)]
+    }
+
+    /// Claude Code ended, and the sub-agents in the background with it.
+    pub fn agents_gone(&mut self) -> Vec<Value> {
+        self.agents.clear();
+        self.at_work
+            .drain()
+            .map(|call| agent_update(&call, json!({ "state": "stopped" })))
+            .collect()
+    }
+
+    /// What the result of the call that started a sub-agent says of it.
+    fn agent_result(&mut self, call: &str, structured: &Value) -> Option<Value> {
+        let mut agent = Map::new();
+        for (key, field) in [("type", "agentType"), ("model", "resolvedModel")] {
+            if let Some(value) = structured[field].as_str() {
+                agent.insert(key.into(), json!(value));
+            }
+        }
+        if let Some(task) = structured["agentId"].as_str() {
+            self.agents.insert(task.to_string(), call.to_string());
+        }
+        if structured["status"] == "async_launched" {
+            self.at_work.insert(call.to_string());
+            agent.insert("background".into(), json!(true));
+            agent.insert("state".into(), json!("running"));
+        } else if let Some(report) = agent_report(structured) {
+            agent.insert("report".into(), json!(report));
+        }
+        (!agent.is_empty()).then_some(Value::Object(agent))
     }
 
     fn note_model(&mut self, model: &str) {
@@ -311,13 +393,18 @@ impl Converter {
             return vec![];
         };
         if !message["parent_tool_use_id"].is_null() {
-            // Subagent text stays out of the main conversation; its tool calls show.
-            let tools: Vec<Value> = content
-                .iter()
-                .filter(|b| b["type"] != "text" && b["type"] != "thinking")
-                .cloned()
-                .collect();
-            return self.blocks(&tools, message);
+            // What it says and thinks names the call that runs it: it is not
+            // part of the main conversation.
+            let mut updates = self.blocks(content, message);
+            for update in &mut updates {
+                if matches!(
+                    update["sessionUpdate"].as_str(),
+                    Some("agent_message_chunk" | "agent_thought_chunk")
+                ) {
+                    update["_meta"] = json!({ "orc": { "parent": message["parent_tool_use_id"] } });
+                }
+            }
+            return updates;
         }
         self.usage = Usage::from_wire(&inner["usage"], Usage::default());
         if let Some(model) = inner["model"].as_str() {
@@ -455,6 +542,11 @@ impl Converter {
                 json!({ "claudeCode": { "toolName": name } }),
             );
             update.extend(tools::result_update(&name, &input, block, structured));
+            if is_agent_tool(&name)
+                && let Some(agent) = self.agent_result(&id, structured)
+            {
+                update["_meta"]["orc"] = json!({ "agent": agent });
+            }
             out.push(Value::Object(update));
         }
         out
@@ -642,6 +734,15 @@ impl Converter {
                     let id = block["id"].as_str().unwrap_or("").to_string();
                     let name = block["name"].as_str().unwrap_or("").to_string();
                     let input = block["input"].clone();
+                    // How a sub-agent hands in its report.
+                    if name == "SubagentHandback"
+                        && let Some(call) = message["parent_tool_use_id"].as_str()
+                    {
+                        if let Some(report) = input["message"].as_str() {
+                            out.push(agent_update(call, json!({ "report": report })));
+                        }
+                        continue;
+                    }
                     let seen = self.tool_uses.contains_key(&id);
                     self.tool_uses
                         .insert(id.clone(), (name.clone(), input.clone()));
@@ -699,7 +800,23 @@ impl Converter {
         if parent.is_string() {
             meta["parentToolUseId"] = parent.clone();
         }
-        update.insert("_meta".into(), json!({ "claudeCode": meta }));
+        let mut orc = json!({});
+        if parent.is_string() {
+            orc["parent"] = parent.clone();
+        }
+        if is_agent_tool(name) {
+            orc["agent"] = json!({});
+            for (key, field) in [("type", "subagent_type"), ("model", "model")] {
+                if input[field].is_string() {
+                    orc["agent"][key] = input[field].clone();
+                }
+            }
+        }
+        let mut meta = json!({ "claudeCode": meta });
+        if orc != json!({}) {
+            meta["orc"] = orc;
+        }
+        update.insert("_meta".into(), meta);
         update
     }
 
@@ -733,6 +850,39 @@ fn shows_as_tool_call(name: &str) -> bool {
         name,
         "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet"
     )
+}
+
+/// Starts a sub-agent ("Task" is its earlier name).
+fn is_agent_tool(name: &str) -> bool {
+    matches!(name, "Agent" | "Task")
+}
+
+/// An update that only has news of a sub-agent, for the call that started it.
+fn agent_update(call: &str, agent: Value) -> Value {
+    json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": call,
+        "_meta": { "orc": { "agent": agent } },
+    })
+}
+
+/// A finished sub-agent's report: what it handed in, else its last message
+/// without Claude Code's own notes around it.
+fn agent_report(structured: &Value) -> Option<String> {
+    if let Some(report) = structured["handbackReport"]["text"].as_str() {
+        return Some(report.to_string());
+    }
+    if structured["handback"].is_string() {
+        return None;
+    }
+    let texts = structured["content"].as_array()?.iter();
+    let texts: Vec<&str> = texts
+        .filter_map(|b| b["text"].as_str())
+        .filter(|t| {
+            let t = t.trim_start().to_ascii_lowercase();
+            !t.is_empty() && !t.starts_with("[harness") && !t.starts_with("<tools-used")
+        })
+        .collect();
+    (!texts.is_empty()).then(|| texts.join("\n\n"))
 }
 
 fn is_task_tool(name: &str) -> bool {
@@ -900,6 +1050,90 @@ mod tests {
             ] },
         }));
         assert_eq!(full, vec![text_chunk("agent_message_chunk", "lo")]);
+    }
+
+    #[test]
+    fn a_sub_agent_in_the_background_reports_on_its_call() {
+        let mut c = conv();
+        let input =
+            json!({ "description": "Look", "prompt": "Look around", "subagent_type": "Explore" });
+        let call = c.on_message(&json!({
+            "type": "assistant", "parent_tool_use_id": null,
+            "message": { "content": [{ "type": "tool_use", "id": "a1", "name": "Agent", "input": input }] },
+        }));
+        assert_eq!(
+            call[0]["_meta"]["orc"],
+            json!({ "agent": { "type": "Explore" } })
+        );
+        let launched = c.on_message(&json!({
+            "type": "user", "parent_tool_use_id": null,
+            "message": { "content": [{ "type": "tool_result", "tool_use_id": "a1", "content": "Async agent launched" }] },
+            "tool_use_result": { "status": "async_launched", "agentId": "t1", "resolvedModel": "m" },
+        }));
+        assert_eq!(launched[0]["status"], "completed");
+        assert_eq!(
+            launched[0]["_meta"]["orc"]["agent"],
+            json!({ "model": "m", "background": true, "state": "running" })
+        );
+
+        let step = |id: &str, name: &str, input: Value| {
+            json!({ "type": "assistant", "parent_tool_use_id": "a1",
+                "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } })
+        };
+        let read = c.on_message(&step("r1", "Read", json!({ "file_path": "/repo/a" })));
+        assert_eq!(read[0]["_meta"]["orc"], json!({ "parent": "a1" }));
+        c.delivered_text = false;
+        let said = c.on_message(&json!({ "type": "assistant", "parent_tool_use_id": "a1",
+            "message": { "content": [{ "type": "text", "text": "Looking" }] } }));
+        assert_eq!(said[0]["content"]["text"], "Looking");
+        assert_eq!(said[0]["_meta"]["orc"]["parent"], "a1");
+        assert!(!c.delivered_text, "the chat's own answer is still to come");
+        let report = c.on_message(&step(
+            "h1",
+            "SubagentHandback",
+            json!({ "message": "Found it" }),
+        ));
+        assert_eq!(
+            report,
+            vec![agent_update("a1", json!({ "report": "Found it" }))]
+        );
+
+        let task = |subtype: &str, status: &str| json!({ "type": "system", "subtype": subtype, "task_id": "t1", "status": status });
+        let ended = c.on_message(&task("task_notification", "completed"));
+        assert_eq!(
+            ended,
+            vec![agent_update("a1", json!({ "state": "completed" }))]
+        );
+        assert!(
+            c.on_message(&task("task_updated", "completed")).is_empty(),
+            "said once"
+        );
+
+        // Written to again, it goes on; when Claude Code ends, so does it.
+        let again = c.on_message(&task("task_started", ""));
+        assert_eq!(again[0]["_meta"]["orc"]["agent"]["state"], "running");
+        assert_eq!(
+            c.agents_gone(),
+            vec![agent_update("a1", json!({ "state": "stopped" }))]
+        );
+        assert!(c.agents_gone().is_empty());
+    }
+
+    #[test]
+    fn a_report_leaves_out_claude_codes_notes() {
+        let content = json!([
+            { "type": "text", "text": "[harness: a note]" }, { "type": "text", "text": "The report" },
+        ]);
+        assert_eq!(
+            agent_report(&json!({ "content": content })).as_deref(),
+            Some("The report")
+        );
+        let handed = json!({ "handback": "send", "handbackReport": { "text": "Handed in" }, "content": content });
+        assert_eq!(agent_report(&handed).as_deref(), Some("Handed in"));
+        assert_eq!(
+            agent_report(&json!({ "handback": "send", "content": content })),
+            None
+        );
     }
 
     #[test]

@@ -49,7 +49,9 @@ rail on the right of each chat, after the main app's session inspector: the
 chat's status and current turn, its plan, the files it changed, its five latest
 commands, edits and permission requests (a click scrolls the chat to that
 step), and its branch and worktree. It is worked out from the conversation
-snapshot, needs no endpoint of its own, and can be hidden or resized. Ctrl+B
+snapshot, needs no endpoint of its own, and can be hidden or resized. Its
+Activity view lists the sub-agents the chat's agent started and what each does
+now; clicking one opens its conversation in a tab (see [Chat](#chat)). Ctrl+B
 (Cmd+B on macOS) shows or hides the project sidebar, Ctrl+Shift+B the Details
 rail. The sidebar shows Claude's five-hour and weekly usage limits (see
 [Usage limits](#usage-limits)).
@@ -361,8 +363,8 @@ at `$PWD/target/debug/fake-acp-agent`. A prompt containing "flags" answers
 with how it was launched.
 
 `ORC_CODEX_EXECUTABLE="$PWD/target/debug/fake-codex"` scripts Codex under the
-real driver: "run", "edit", "ask" (in plan mode), "settings", "wait", "fail" and
-"crash" do what they say (see `crates/orcd/fake-codex/main.rs`), and in plan
+real driver: "run", "edit", "ask" (in plan mode), "delegate" (a sub-agent),
+"settings", "wait", "fail" and "crash" do what they say (see `crates/orcd/fake-codex/main.rs`), and in plan
 mode anything else proposes a plan.
 
 Or keep the real driver and script Claude Code itself:
@@ -374,6 +376,7 @@ ORC_CLAUDE_EXECUTABLE="$PWD/target/debug/fake-claude" npm start --prefix desktop
 It replays stream-json scenarios (`crates/orcd/fake-claude/scenarios`) by
 prompt: "permission" (a Write that asks first), "edit", "plan" (enters plan
 mode, then asks to leave it), "tasks", "background" (a background shell),
+"delegate" (a sub-agent that outlives the turn),
 "agents" (a plan, an edit, a background shell, a subagent and a command, until stopped),
 "compact", "notice" (a cycle of its own before the answer), "noresult",
 "slow", "fail", "exit", anything else
@@ -398,6 +401,18 @@ thoughts a `reasoning` activity; tool calls an activity by tool kind
 `session_info_update` names the chat unless you named it;
 `session/request_permission` a pending `approval` activity with the agent's
 options, answered through the resolve endpoint.
+
+**Sub-agents** (our Claude Code and Codex drivers only). The call that starts one
+carries `_meta.orc.agent`, merged into the activity's `detail.agent`: `type`,
+`name`, `model`, `report`, and, for one that works in the background,
+`background` and `state` (`running`, `completed`, `failed`, `stopped`); the
+daemon adds `endedAt`. A tool call the sub-agent makes names that call in
+`_meta.orc.parent` (`detail.parentToolCallId`). A sub-agent can outlive its
+turn: what it does while no turn runs is recorded without a `turnId` and shows
+only in the sub-agent's tab. What a sub-agent says and thinks comes as message and
+thought chunks with `_meta.orc.parent`, whole, and is kept as `agent_message`
+and `reasoning` activities, always without a `turnId`. When the agent's process ends, those still running are
+`stopped`. Codex's sub-agents are threads of their own on the same app-server.
 
 **Questions** (Claude Code's `AskUserQuestion`, our driver only) arrive as a
 permission request whose `_meta.orc.questions` holds the questions (each with

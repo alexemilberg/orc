@@ -1,5 +1,6 @@
 //! One chat: its page, transcript, approvals and tabs (`ChatPage.tsx`).
 
+pub mod agent;
 pub mod file_ref;
 pub mod files;
 mod images;
@@ -7,6 +8,7 @@ pub mod markdown;
 mod page;
 mod questions;
 pub mod rows;
+pub mod sub_agents;
 mod tab_strip;
 pub mod tabs;
 pub mod timeline;
@@ -52,6 +54,8 @@ pub struct State {
     /// Rows that show what is under them, by `<chat>/<row>`.
     open: HashSet<String>,
     shown: RefCell<HashMap<String, Rc<transcript::Shown>>>,
+    /// The sub-agent in each chat's agent tab, by its id.
+    agents: RefCell<HashMap<String, (String, Rc<transcript::Shown>)>>,
     deciding: HashMap<String, Deciding>,
     drafts: HashMap<String, questions::Drafts>,
     flash: Option<Flash>,
@@ -92,6 +96,7 @@ pub const FEATURE: Feature = Feature { navigated, key, overlays: images::lightbo
 fn navigated(app: &mut App, _tx: &mut Tx) {
     let shown = app.shown_chats();
     app.chat.shown.borrow_mut().retain(|id, _| shown.contains(id));
+    app.chat.agents.borrow_mut().retain(|id, _| shown.contains(id));
     app.chat.errors.retain(|id, _| shown.contains(id));
     app.chat.folder_errors.retain(|id, _| shown.contains(id));
 }
@@ -127,7 +132,7 @@ pub fn tabs_of(app: &App, chat: &str) -> tabs::ChatTabs {
     app.chat.tabs.get(chat).cloned().unwrap_or_default()
 }
 
-/// Shows a file, a file's diff or a commit in the chat's tabs.
+/// Shows a file, a file's diff, a commit or a sub-agent in the chat's tabs.
 pub fn open_tab(app: &mut App, chat: &str, tab: tabs::Tab, _tx: &mut Tx) {
     app.chat.tabs.entry(chat.to_owned()).or_default().show(tab);
 }
