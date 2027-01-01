@@ -1,4 +1,4 @@
-//! The details rail (`ChatInspector.tsx`): the overview, what git says, and the worktree's files.
+//! The details rail (`ChatInspector.tsx`): the overview, the sub-agents, what git says, and the worktree's files.
 
 use rune::{Cx, El, Icon, ScrollSpec, Tx, col, el, row};
 
@@ -10,7 +10,7 @@ use crate::ui::{self, Ui, glyph, hairline, label};
 use crate::ui::Scrolls as _;
 
 use super::rail_prefs::{Rail, Section, View};
-use super::{changes, edge, files, has_rail, overview, pulls, rail_of, set_rail, toggle_rail};
+use super::{activity, changes, edge, files, has_rail, overview, pulls, rail_of, set_rail, toggle_rail};
 
 /// What a chat's rail has read, and what the user did in it for this run of the app.
 #[derive(Default)]
@@ -28,8 +28,12 @@ pub fn state<'a>(app: &'a mut App, chat: &str) -> &'a mut Chat {
     app.inspector.chats.entry(chat.to_owned()).or_default()
 }
 
-const VIEWS: [(View, &str, &Icon); 3] =
-    [(View::Overview, "Overview", &icons::LAYOUT_LIST), (View::Changes, "Changes", &icons::GIT_COMPARE), (View::Files, "Files", &icons::FOLDER_TREE)];
+const VIEWS: [(View, &str, &Icon); 4] = [
+    (View::Overview, "Overview", &icons::LAYOUT_LIST),
+    (View::Activity, "Activity", &icons::ACTIVITY),
+    (View::Changes, "Changes", &icons::GIT_COMPARE),
+    (View::Files, "Files", &icons::FOLDER_TREE),
+];
 
 /// The view a chat's rail shows right now, in some window; None while it is hidden.
 pub fn shown_view(app: &App, chat: &str) -> Option<View> {
@@ -82,9 +86,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, ui: &mut Ui, chat: &str) -> El {
 /// `peek`: it lies over the chat, and whether it is in view.
 fn panel(app: &App, cx: &mut Cx<App>, ui: &mut Ui, chat: &str, rail: &Rail, peek: Option<bool>) -> El {
     let t = ui.t.clone();
+    let working = activity::working(app, chat);
     let views = VIEWS.map(|(view, name, icon)| {
         let id = chat.to_owned();
-        ui::icon_button(icon, name).on(rail.view == view).on_press(move |app: &mut App| set_rail(app, &id, |r| r.view = view)).build(&t).key(name).a11y_selected(rail.view == view)
+        let busy = view == View::Activity && working > 0;
+        let says = if busy { format!("{name}, {working} sub-agent{} working", if working == 1 { "" } else { "s" }) } else { name.to_owned() };
+        let button = ui::icon_button(icon, says).on(rail.view == view).on_press(move |app: &mut App| set_rail(app, &id, |r| r.view = view)).build(&t).key(name).a11y_selected(rail.view == view);
+        if busy { button.child(overview::pulse(6.0, t.working).pin(None, Some(4.0), Some(4.0), None)) } else { button }
     });
     let id = chat.to_owned();
     // While it peeks, the button keeps it open.
@@ -94,6 +102,7 @@ fn panel(app: &App, cx: &mut Cx<App>, ui: &mut Ui, chat: &str, rail: &Rail, peek
     let live = peek != Some(false);
     let body = match rail.view {
         View::Overview => overview::view(app, cx, ui, chat, rail),
+        View::Activity => activity::view(app, cx, ui, chat),
         View::Changes => changes::view(app, ui, chat, rail, live),
         View::Files => files::view(app, ui, chat, live),
     };

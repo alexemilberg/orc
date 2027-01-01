@@ -19,16 +19,19 @@ pub const DEFAULT_WIDTH: f32 = 300.0;
 pub enum View {
     #[default]
     Overview,
+    /// The sub-agents.
+    Activity,
     Changes,
     Files,
 }
 
 impl View {
-    pub const ALL: [Self; 3] = [Self::Overview, Self::Changes, Self::Files];
+    pub const ALL: [Self; 4] = [Self::Overview, Self::Activity, Self::Changes, Self::Files];
 
     fn id(self) -> &'static str {
         match self {
             Self::Overview => "overview",
+            Self::Activity => "activity",
             Self::Changes => "changes",
             Self::Files => "files",
         }
@@ -195,6 +198,15 @@ mod tests {
         assert_eq!(p.rail("b", NEW), Rail::default());
         p.remember("a", NEW, Rail::default());
         assert_eq!(p.write(), json!({"width": 300}));
+    }
+
+    #[test]
+    fn every_view_is_remembered() {
+        for view in View::ALL {
+            let mut p = RailPrefs::default();
+            p.remember("a", NEW, Rail { open: true, view, ..Rail::default() });
+            assert_eq!(RailPrefs::read(&p.write(), 0).rail("a", NEW).view, view);
+        }
     }
 
     #[test]

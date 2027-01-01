@@ -8,6 +8,7 @@ use rune::{Beat, El, ScrollSpec, Sequence, Tx, col, el, memo};
 
 use super::Flash;
 use super::rows::{Look, Rows, banner};
+use super::sub_agents::SubAgent;
 use super::timeline::{self, Entry, What};
 use crate::app::App;
 use crate::theme::{CAPTION, Theme};
@@ -27,10 +28,20 @@ pub fn fade() -> Sequence {
 
 /// A conversation as rows, kept until the conversation is read again.
 pub struct Shown {
+    /// What was read; the same as `conversation`, except for a sub-agent's.
+    source: Rc<Conversation>,
     conversation: Rc<Conversation>,
     entries: Vec<Entry>,
     /// Changes when what an entry shows does, one for each.
     versions: Vec<u64>,
+}
+
+impl Shown {
+    fn new(source: Rc<Conversation>, conversation: Rc<Conversation>) -> Rc<Self> {
+        let entries = timeline::present(&conversation, timeline::build(&conversation));
+        let versions = entries.iter().map(|e| version(&conversation, e)).collect();
+        Rc::new(Self { source, conversation, entries, versions })
+    }
 }
 
 fn version(c: &Conversation, entry: &Entry) -> u64 {
@@ -59,14 +70,23 @@ fn version(c: &Conversation, entry: &Entry) -> u64 {
 pub fn shown(app: &App, id: &str) -> Option<Rc<Shown>> {
     let conversation = app.data.conversation(id).conversation?;
     let mut all = app.chat.shown.borrow_mut();
-    if let Some(s) = all.get(id).filter(|s| Rc::ptr_eq(&s.conversation, &conversation)) {
+    if let Some(s) = all.get(id).filter(|s| Rc::ptr_eq(&s.source, &conversation)) {
         return Some(s.clone());
     }
-    let entries = timeline::present(&conversation, timeline::build(&conversation));
-    let versions = entries.iter().map(|e| version(&conversation, e)).collect();
-    let out = Rc::new(Shown { conversation, entries, versions });
+    let out = Shown::new(conversation.clone(), conversation);
     all.insert(id.to_owned(), out.clone());
     Some(out)
+}
+
+/// A sub-agent's rows, kept in the same way.
+fn shown_agent(app: &App, chat: &str, source: &Rc<Conversation>, agent: &SubAgent) -> Rc<Shown> {
+    let mut all = app.chat.agents.borrow_mut();
+    if let Some((_, s)) = all.get(chat).filter(|(id, s)| id == agent.id && Rc::ptr_eq(&s.source, source)) {
+        return s.clone();
+    }
+    let out = Shown::new(source.clone(), agent.conversation().into());
+    all.insert(chat.to_owned(), (agent.id.to_owned(), out.clone()));
+    out
 }
 
 enum Kind {
@@ -186,7 +206,32 @@ fn place(t: &Theme, row: &Row, first: bool, gap: f32, body: El) -> El {
 pub fn view(app: &App, ui: &Ui, id: &str, look: Look) -> El {
     let shown = shown(app, id);
     let agent = Rows::new(app, ui, id, look).agent;
-    let rows: Rc<[Row]> = rows(app, id, look, shown.as_deref(), &agent).into();
+    let rows = rows(app, id, look, shown.as_deref(), &agent);
+    list(app, ui, id, id, look, shown, rows, agent)
+}
+
+/// A sub-agent's work in the chat's agent tab, following new rows as the chat does.
+pub fn agent_view(app: &App, ui: &Ui, chat: &str, source: &Rc<Conversation>, agent: &SubAgent) -> El {
+    let shown = shown_agent(app, chat, source, agent);
+    let c = &*shown.conversation;
+    let mut rows = Vec::new();
+    for (entry, version) in shown.entries.iter().zip(&shown.versions) {
+        add(app, chat, c, entry.clone(), *version, vec![], &mut rows);
+    }
+    if is_running(c) {
+        rows.push(Row::plain("working", Kind::Working("Working".into())));
+    }
+    // The chat under the tab has some of the same rows, and rows are kept by key for the whole window.
+    let column = format!("{chat}/{}", agent.id);
+    rows.iter_mut().for_each(|r| r.key = format!("{column}/{}", r.key));
+    let name = Rows::new(app, ui, chat, Look::Chat).agent;
+    list(app, ui, chat, &column, Look::Chat, Some(shown), rows, name)
+}
+
+/// `column` names the scrolling column, `id` the chat its rows belong to.
+#[allow(clippy::too_many_arguments, reason = "what the two transcripts differ in")]
+fn list(app: &App, ui: &Ui, id: &str, column: &str, look: Look, shown: Option<Rc<Shown>>, rows: Vec<Row>, agent: String) -> El {
+    let rows: Rc<[Row]> = rows.into();
     let gap = if look == Look::Bot { 6.0 } else { 12.0 };
 
     let mut keys = DefaultHasher::new();
@@ -194,9 +239,9 @@ pub fn view(app: &App, ui: &Ui, id: &str, look: Look) -> El {
     let base = (app.chat.revision, Rc::as_ptr(&ui.t) as usize, agent, app.data.session(id).and_then(|s| s.folder().map(str::to_owned)));
 
     let key_rows = rows.clone();
-    let (t, window, chat) = (ui.t.clone(), ui.window.clone(), id.to_owned());
+    let (t, window, chat, own) = (ui.t.clone(), ui.window.clone(), id.to_owned(), column.to_owned());
     let build = move |app: &App, i: usize| {
-        let draw = Rows::with(app, &t, &window, &chat, look);
+        let draw = Rows { column: &own, ..Rows::with(app, &t, &window, &chat, look) };
         let row = &rows[i];
         let put = |body| place(&t, row, i == 0, gap, body);
         match (&row.kind, &shown) {
@@ -220,7 +265,7 @@ pub fn view(app: &App, ui: &Ui, id: &str, look: Look) -> El {
         .virtual_rows(key_rows.len(), 40.0, move |_: &App, i| key_rows[i].key.clone().into(), build)
         .virtual_rows_version(keys.finish());
     col()
-        .key(viewport_key(&ui.window, id))
+        .key(viewport_key(&ui.window, column))
         .w_full()
         .grow(1.0)
         .shrink()

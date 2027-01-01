@@ -62,12 +62,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, ui: &Ui, chat: &str, rail: &Rail) -> Ve
     out
 }
 
-fn dot(size: f32, ink: Color) -> El {
+pub(super) fn dot(size: f32, ink: Color) -> El {
     el().size(size, size).radius(size / 2.0).fill(ink)
 }
 
 /// A dot that pulses while something runs.
-fn pulse(size: f32, ink: Color) -> El {
+pub(super) fn pulse(size: f32, ink: Color) -> El {
     dot(size, ink).looping(LoopSpec::opacity(2.0, 0.0, 0.5, 1.0))
 }
 

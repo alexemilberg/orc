@@ -80,13 +80,14 @@ fn other(t: &Theme, chat: &str, x: &Tab, active: bool) -> El {
         Tab::Commit { sha, subject } => {
             (&icons::GIT_COMMIT_HORIZONTAL, "Commit", label(subject, CAPTION, t.muted), format!("Commit · {} · {subject}", sha.get(..7).unwrap_or(sha)))
         }
+        Tab::Agent { title, .. } => (&icons::BOT, "Agent", label(title, CAPTION, t.muted), format!("Sub-agent · {title}")),
     };
     let closer = || {
         let (chat, key) = (chat.to_owned(), x.key());
         move |app: &mut App, _: &mut Tx| super::close_tab(app, &chat, &key)
     };
     let (select, own, on_delete) = (chat.to_owned(), x.key(), closer());
-    let close = format!("Close {}", kind.to_lowercase());
+    let close = format!("Close {}", if kind == "Agent" { "sub-agent".into() } else { kind.to_lowercase() });
     let shut = el()
         .key("close")
         .role("button")

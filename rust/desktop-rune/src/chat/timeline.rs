@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::sub_agents::is_late_step;
 use crate::wire::{Activity, Conversation, Message, Turn};
 
 /// One row's subject, as an index into its conversation.
@@ -90,7 +91,7 @@ fn turn_of<'a>(c: &'a Conversation, item: &Item) -> Option<&'a str> {
 /// A message sent while another turn runs is recorded at once, in the middle of that turn's output,
 /// but the agent reads it only when its own turn starts. So it sits right before its turn's first
 /// reply, a started turn with no reply yet keeps it at the bottom, and one still waiting is left out
-/// (see `queued_messages`).
+/// (see `queued_messages`). So is what a sub-agent did after the turn that started it.
 pub fn build(c: &Conversation) -> Vec<Item> {
     let states: HashMap<&str, &str> = c.turns.iter().map(|t| (t.id.as_str(), t.state.as_str())).collect();
     let state = |id: &str| states.get(id).copied().unwrap_or_default();
@@ -100,7 +101,8 @@ pub fn build(c: &Conversation) -> Vec<Item> {
             items.push(Item { key: m.id.clone(), at: m.sequence as f64, what: What::Message(i) });
         }
     }
-    items.extend(c.activities.iter().enumerate().map(|(i, a)| Item { key: a.id.clone(), at: a.sequence as f64, what: What::Activity(i) }));
+    let steps = c.activities.iter().enumerate().filter(|(_, a)| !is_late_step(a));
+    items.extend(steps.map(|(i, a)| Item { key: a.id.clone(), at: a.sequence as f64, what: What::Activity(i) }));
 
     let prompt = |item: &Item| message(c, item).is_some_and(is_user);
     let mut first_reply: HashMap<&str, f64> = HashMap::new();

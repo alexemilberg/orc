@@ -61,9 +61,9 @@ pub fn load(app: &mut App, chat: &str) {
 fn current(app: &App, chat: &str) -> Option<String> {
     let tabs = chat::tabs_of(app, chat);
     let file = || tabs.tabs.iter().find(|t| matches!(t, Tab::File { .. }));
-    match tabs.active_tab().filter(|t| !matches!(t, Tab::Commit { .. })).or_else(file)? {
+    match tabs.active_tab().filter(|t| !matches!(t, Tab::Commit { .. } | Tab::Agent { .. })).or_else(file)? {
         Tab::Diff { display, .. } | Tab::File { display, .. } => Some(display.clone()),
-        Tab::Commit { .. } => None,
+        Tab::Commit { .. } | Tab::Agent { .. } => None,
     }
 }
 
