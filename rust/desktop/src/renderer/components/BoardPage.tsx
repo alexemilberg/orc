@@ -12,7 +12,7 @@ import { daemonOf } from "../../shared/daemon-ids";
 import { api, type StartSettings } from "../lib/api";
 import { boardLanes, canDrop, type BoardCard } from "../lib/board";
 import { readWontDoOpen, saveWontDoOpen } from "../lib/board-view";
-import { defaultSettingsFor, readChatDefaults } from "../lib/chat-defaults";
+import { defaultSettingsFor, firstHarness, readChatDefaults } from "../lib/chat-defaults";
 import { startSettings } from "../lib/composer-settings";
 import { endsAtLabel } from "../lib/ended-chats";
 import {
@@ -42,16 +42,18 @@ import { SessionGlyph, sessionTitle, statusText } from "./SessionStatus";
 
 /**
  * What a chat started from an idea sends: the default conversation mode
- * (Settings → Chats), fitted to Claude Code's modes on the project's daemon.
+ * (Settings → Chats), fitted to what the project's agent offers on its daemon.
  * Without them (the read failed or was slow) it starts without the default,
  * as the new-chat composer does, rather than in a mode the agent may refuse.
  */
-async function defaultStart(projectId: string): Promise<StartSettings> {
-	const settings = await defaultSettingsFor(readChatDefaults(), async () => {
-		const res = await api.getAgentModels(daemonOf(projectId), "claude-code");
-		return res.ok ? res.data.permissionModes : null;
+async function defaultStart(project: ProjectSummary): Promise<{ harness: string; settings: StartSettings }> {
+	const defaults = readChatDefaults();
+	const harness = firstHarness(defaults, project.defaultAgent);
+	const settings = await defaultSettingsFor(defaults, harness, async () => {
+		const res = await api.getAgentModels(daemonOf(project.id), harness);
+		return res.ok ? res.data : null;
 	});
-	return startSettings(settings);
+	return { harness, settings: startSettings(settings) };
 }
 
 /** What a drag carries: the card's key. */
@@ -83,7 +85,7 @@ function cardTitle(card: BoardCard): string {
  * through the new-chat dialog when not. Every chat shows in the lane its
  * state says: open in Started, marked done or ended in Done, archived in
  * Won't do. Moving a chat's card does what the chat's own buttons do: Done
- * marks it done (it ends 12 hours later), Won't do archives it, Started takes
+ * marks it done (it ends later, see Settings → Chats), Won't do archives it, Started takes
  * either back. Ideas never started can be set aside in Done or Won't do too.
  */
 export function BoardPage({
@@ -168,7 +170,8 @@ export function BoardPage({
 			return;
 		}
 		setStarting((current) => new Set(current).add(idea.id));
-		const res = await api.createSession(project.id, idea.text, await defaultStart(project.id));
+		const { harness, settings } = await defaultStart(project);
+		const res = await api.createSession(project.id, idea.text, settings, harness);
 		setStarting((current) => {
 			const next = new Set(current);
 			next.delete(idea.id);
@@ -382,7 +385,7 @@ export function BoardPage({
 					{/* One column: Done, with Won't do folded to its header at the bottom until opened. */}
 					<div className="flex min-h-0 min-w-0 flex-col gap-2.5">
 						<LaneColumn lane="done" count={lanes.done.length} {...laneDrop("done")}>
-							{drop?.lane === "done" ? dropHint(isChat ? "Drop to mark done (ends in 12 h)" : "Drop to mark done") : lanes.done.length === 0 ? empty("Nothing done yet.") : null}
+							{drop?.lane === "done" ? dropHint(isChat ? "Drop to mark done (ends later)" : "Drop to mark done") : lanes.done.length === 0 ? empty("Nothing done yet.") : null}
 							{lanes.done.map(closedCard)}
 						</LaneColumn>
 						<LaneColumn
@@ -784,7 +787,7 @@ function ChatCard({
 			onOpen={onOpen}
 			actions={
 				onDone ? (
-					<Button variant="quiet" size="icon-xs" aria-label={`Mark done: ${title}`} title="Done (ends the chat and removes the worktree in 12 hours)" onClick={onDone}>
+					<Button variant="quiet" size="icon-xs" aria-label={`Mark done: ${title}`} title="Done (ends the chat and removes the worktree later)" onClick={onDone}>
 						<CircleCheck />
 					</Button>
 				) : null

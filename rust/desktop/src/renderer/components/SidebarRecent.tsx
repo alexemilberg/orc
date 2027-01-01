@@ -66,8 +66,8 @@ export function ChatRowActions({ session, title, tint }: { session: SessionView;
 					session.endsAt
 						? `Undo done (it would end ${endsAtLabel(session.endsAt)})`
 						: plain
-							? "Done (ends the chat in 12 hours)"
-							: "Done (ends the chat and removes the worktree in 12 hours)"
+							? "Done (ends the chat later)"
+							: "Done (ends the chat and removes the worktree later)"
 				}
 				onClick={() => void setChatFinished(session, !session.endsAt)}
 				// On a coloured row it rests in the row's text colour; muted grey would not read on the fill.

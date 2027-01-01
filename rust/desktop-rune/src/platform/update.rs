@@ -20,6 +20,8 @@ use crate::prefs::app_dir;
 const FIRST_CHECK: u64 = 15_000;
 const CHECK_EVERY: u64 = 4 * 60 * 60 * 1000;
 const LOG_LIMIT: u64 = 1024 * 1024;
+/// Off: a new version is only told of, until the user asks for it.
+const AUTO: &str = "orc.auto-update";
 /// Apart from the Electron app's `orc-v`, so that neither app offers the other's releases.
 const TAG_PREFIX: &str = "orc-rune-v";
 /// What electron-builder names the Windows feed; a release without it has no installer to offer.
@@ -33,6 +35,8 @@ pub enum Update {
     Unsupported,
     Idle { checked_at: Option<String> },
     Checking,
+    /// Found, and not downloaded: the user wants to be asked.
+    Available { version: String },
     Downloading { version: String, percent: u32 },
     Ready { version: String },
     Error { message: String },
@@ -195,46 +199,81 @@ fn check_and_repeat(app: &mut App) {
     app.after(CHECK_EVERY, |app, _| check_and_repeat(app));
 }
 
+/// Whether a new version downloads on its own.
+pub fn auto_update(app: &App) -> bool {
+    app.prefs.get(AUTO).unwrap_or(true)
+}
+
+pub fn set_auto_update(app: &mut App, on: bool) {
+    super::save_choice(app, AUTO, on);
+    if on {
+        download_update(app);
+    }
+}
+
 pub fn check_for_updates(app: &mut App) {
     let Some(repo) = repo() else { return };
     if matches!(app.platform.updater.phase, Update::Checking | Update::Downloading { .. } | Update::Ready { .. }) {
         return;
     }
     set(app, Update::Checking);
-    let handle = app.handle.clone();
-    let report = move |phase: Update| handle.update(move |app, _| set(app, phase));
     app.spawn(
-        move |api| check(api, repo, &report),
-        |app, found: Result<Option<(String, PathBuf)>, String>, _| {
-            let phase = match found {
-                Ok(Some((version, installer))) => {
-                    app.platform.updater.installer = Some(installer);
-                    Update::Ready { version }
+        move |api| check(api, repo),
+        |app, found: Result<Option<String>, String>, _| match found {
+            Ok(Some(version)) => {
+                set(app, Update::Available { version });
+                if auto_update(app) {
+                    download_update(app);
                 }
-                Ok(None) => Update::Idle { checked_at: Some(now_iso()) },
-                Err(e) => Update::Error { message: e.lines().next().filter(|l| !l.is_empty()).unwrap_or("The update failed.").into() },
-            };
-            set(app, phase);
+            }
+            Ok(None) => set(app, Update::Idle { checked_at: Some(now_iso()) }),
+            Err(e) => failed(app, &e),
         },
     );
 }
 
-/// Finds and downloads a newer version.
-fn check(api: &Api, repo: &str, report: &dyn Fn(Update)) -> Result<Option<(String, PathBuf)>, String> {
-    let get = |url: &str, what: &str| {
-        let res = api.http().get(url).header("User-Agent", "orc-updater").call().map_err(|e| e.to_string())?;
-        if res.status().is_success() { Ok(res) } else { Err(format!("GitHub answered {} for {what}", res.status().as_u16())) }
-    };
-    let list = get(&format!("https://api.github.com/repos/{repo}/releases?per_page=50"), "the release list")?;
+/// Fetches the version the last check found.
+pub fn download_update(app: &mut App) {
+    let (Some(repo), Update::Available { version }) = (repo(), app.platform.updater.phase.clone()) else { return };
+    set(app, Update::Downloading { version: version.clone(), percent: 0 });
+    let handle = app.handle.clone();
+    let report = move |phase: Update| handle.update(move |app, _| set(app, phase));
+    let wanted = version.clone();
+    app.spawn(
+        move |api| download(api, repo, &wanted, &report),
+        move |app, res: Result<PathBuf, String>, _| match res {
+            Ok(installer) => {
+                app.platform.updater.installer = Some(installer);
+                set(app, Update::Ready { version });
+            }
+            Err(e) => failed(app, &e),
+        },
+    );
+}
+
+fn failed(app: &mut App, e: &str) {
+    set(app, Update::Error { message: e.lines().next().filter(|l| !l.is_empty()).unwrap_or("The update failed.").into() });
+}
+
+fn get(api: &Api, url: &str, what: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let res = api.http().get(url).header("User-Agent", "orc-updater").call().map_err(|e| e.to_string())?;
+    if res.status().is_success() { Ok(res) } else { Err(format!("GitHub answered {} for {what}", res.status().as_u16())) }
+}
+
+/// The newer version, if there is one.
+fn check(api: &Api, repo: &str) -> Result<Option<String>, String> {
+    let list = get(api, &format!("https://api.github.com/repos/{repo}/releases?per_page=50"), "the release list")?;
     let releases: Vec<Release> = serde_json::from_reader(list.into_body().into_reader()).map_err(|e| e.to_string())?;
-    let Some(version) = newest(&releases, app_version()) else { return Ok(None) };
+    Ok(newest(&releases, app_version()).map(str::to_owned))
+}
+
+fn download(api: &Api, repo: &str, version: &str, report: &dyn Fn(Update)) -> Result<PathBuf, String> {
     let base = format!("https://github.com/{repo}/releases/download/{}", enc(&format!("{TAG_PREFIX}{version}")));
-    let feed = get(&format!("{base}/{FEED}"), "the update file")?.into_body().read_to_string().map_err(|e| e.to_string())?;
+    let feed = get(api, &format!("{base}/{FEED}"), "the update file")?.into_body().read_to_string().map_err(|e| e.to_string())?;
     let (file, hash) = read_feed(&feed)?;
 
     let step = |percent| report(Update::Downloading { version: version.to_owned(), percent });
-    step(0);
-    let res = get(&format!("{base}/{}", enc(&file)), "the update")?;
+    let res = get(api, &format!("{base}/{}", enc(&file)), "the update")?;
     let size = res.body().content_length().unwrap_or(0);
     std::fs::create_dir_all(folder()).map_err(|e| e.to_string())?;
     let path = folder().join(&file);
@@ -246,7 +285,7 @@ fn check(api: &Api, repo: &str, report: &dyn Fn(Update)) -> Result<Option<(Strin
             step(percent);
         }
     })?;
-    Ok(Some((version.to_owned(), path)))
+    Ok(path)
 }
 
 /// Quits, installs the downloaded update and starts the new version.

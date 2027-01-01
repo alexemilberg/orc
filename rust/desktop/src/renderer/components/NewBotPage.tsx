@@ -7,6 +7,7 @@ import type { DaemonInfo, TurnSettings } from "../../shared/bridge";
 import { useModelsState } from "../hooks";
 import { api } from "../lib/api";
 import { BOT_SUGGESTIONS, MAX_BOT_INSTRUCTIONS, MAX_BOT_NAME, MAX_BOT_ROLE, selectBot, type BotLook } from "../lib/bots";
+import { firstPlainHarness, useChatDefaults, withAgentDefaults } from "../lib/chat-defaults";
 import { startSettings } from "../lib/composer-settings";
 import { BotAvatar } from "./BotAvatar";
 import { botTextareaClass, LookPicker } from "./BotFields";
@@ -25,9 +26,12 @@ export function NewBotPage({ daemons }: { daemons: DaemonInfo[] }) {
 	const [look, setLook] = useState<BotLook>({ color: "blue", shape: "circle" });
 	const [name, setName] = useState("");
 	const [role, setRole] = useState("");
-	const [harness, setHarness] = useState("claude-code");
-	const [settings, setSettings] = useState<TurnSettings>({});
+	const defaults = useChatDefaults();
+	const [pickedHarness, setHarness] = useState<string | null>(null);
+	const harness = pickedHarness ?? firstPlainHarness(defaults);
+	const [pickedSettings, setSettings] = useState<TurnSettings>({});
 	const { catalog } = useModelsState({ daemonId: daemonId ?? "", agent: harness }, daemonId ?? "", daemonId !== null);
+	const settings = withAgentDefaults(defaults, harness, pickedSettings, catalog?.models);
 	// Another computer or agent has its own models: start from its default.
 	useEffect(() => setSettings({}), [daemonId, harness]);
 	const changeSettings = (change: TurnSettings) => setSettings((s) => ({ ...s, ...change }));

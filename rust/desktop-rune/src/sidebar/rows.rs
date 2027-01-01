@@ -122,7 +122,7 @@ fn row_actions(t: &Theme, s: &SessionView, tint: Option<Tint>) -> Vec<El> {
             vec![build(&icons::UNDO_2, format!("Undo done: {title}"), help, "undo", |app, id, tx| actions::set_done(app, id, false, tx))]
         }
         None => {
-            let help = if plain { "Done (ends the chat in 12 hours)" } else { "Done (ends the chat and removes the worktree in 12 hours)" };
+            let help = if plain { "Done (ends the chat later)" } else { "Done (ends the chat and removes the worktree later)" };
             vec![archive, build(&icons::CIRCLE_CHECK, format!("Mark {title} as done"), help.into(), "done", |app, id, tx| actions::set_done(app, id, true, tx))]
         }
     }

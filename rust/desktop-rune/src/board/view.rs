@@ -187,7 +187,7 @@ fn lane(app: &App, ui: &mut Ui, lane: Lane, held: &[Card], now: i64) -> El {
     let chat = app.board.dragged.as_ref().is_some_and(|k| k.starts_with("chat:"));
     // What a drop does, for a chat and for an idea, and what the lane says while it is empty.
     let (for_chat, for_idea, none) = match lane {
-        Lane::Done => ("Drop to mark done (ends in 12 h)", "Drop to mark done", "Nothing done yet."),
+        Lane::Done => ("Drop to mark done (ends later)", "Drop to mark done", "Nothing done yet."),
         Lane::WontDo => ("Drop to archive (keeps the worktree)", "Drop to set aside", "Ideas you drop and chats you archive land here."),
         _ => ("Drop to reopen", "Drop to start a chat", "No open chats. Drag an idea here, or press its Start button, to start one."),
     };

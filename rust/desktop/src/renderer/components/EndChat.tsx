@@ -9,7 +9,7 @@ import { isPlainChat } from "../lib/app-mode";
 
 /**
  * Marks a chat done (`true`) at once, or takes that back. Nothing stops yet:
- * the daemon ends the chat and cleans up its worktree 12 hours later, and a
+ * the daemon ends the chat and cleans up its worktree after the time set in Settings → Chats, and a
  * message before then keeps it open. The daemon's session event refreshes
  * every list that shows the chat, so callers need not.
  */

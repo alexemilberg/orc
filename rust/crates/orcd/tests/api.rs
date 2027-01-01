@@ -1456,6 +1456,112 @@ async fn send(d: &Daemon, sid: &str, text: &str) -> StatusCode {
 }
 
 #[tokio::test]
+async fn the_daemon_s_and_a_project_s_settings_shape_new_chats() {
+    let d = Daemon::start().await;
+    let work = tempfile::tempdir().unwrap();
+    let project_id = project(&d, work.path(), "settled").await;
+    let repo = work.path().join("settled");
+    std::fs::write(repo.join(".git/info/exclude"), ".env\n").unwrap();
+    std::fs::write(repo.join(".env"), "KEY=1").unwrap();
+    git(&repo, &["branch", "develop"]);
+    git(
+        &repo,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "only on the first branch",
+        ],
+    );
+    let develop = git_out(&repo, &["rev-parse", "develop"]);
+
+    let (status, body) = d.json(reqwest::Method::GET, "/settings", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["settings"],
+        json!({ "endAfterMinutes": 720, "branchPrefix": "orchestrator", "maxBotTasks": 3 })
+    );
+    let patch = |path: String, body: Value| d.json(reqwest::Method::PATCH, path, Some(body));
+    let (status, body) = patch("/settings".into(), json!({ "branchPrefix": "a b" })).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("INVALID_SETTING"))
+    );
+    let change = json!({ "branchPrefix": "alex/", "endAfterMinutes": 60 });
+    let (_, body) = patch("/settings".into(), change).await;
+    assert_eq!(
+        body["settings"],
+        json!({ "endAfterMinutes": 60, "branchPrefix": "alex", "maxBotTasks": 3 })
+    );
+
+    let path = format!("/projects/{project_id}");
+    let missing = json!({ "settings": { "baseBranch": "nope" } });
+    let (status, body) = patch(path.clone(), missing).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("BRANCH_NOT_FOUND"))
+    );
+    let settings = json!({ "settings": {
+        "baseBranch": "develop", "agent": "codex", "copyFiles": [".env"],
+        "setupCommand": "echo ready> setup.txt",
+    } });
+    let (status, body) = patch(path.clone(), settings).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["project"]["agent"], "codex");
+    let (_, body) = d.json(reqwest::Method::GET, "/projects", None).await;
+    assert_eq!(body["projects"][0]["defaultAgent"], "codex");
+
+    let sid = spawn_chat(&d, &project_id, "hello").await;
+    wait_for(&d, &sid, "the first turn", |c| all_done(c, 1)).await;
+    let s = session(&d, &sid).await;
+    assert_eq!(s["branch"], format!("alex/{sid}"));
+    assert_eq!(s["workspace"]["state"], "ready");
+    assert_eq!(s["workspace"]["base"]["sha"], develop);
+    assert!(s["workspace"].get("note").is_none(), "{s:#}");
+    let tree = PathBuf::from(s["workspacePath"].as_str().unwrap());
+    assert_eq!(std::fs::read_to_string(tree.join(".env")).unwrap(), "KEY=1");
+    assert!(tree.join("setup.txt").exists());
+
+    let finish = format!("/sessions/{sid}/finish");
+    let (_, body) = d.json(reqwest::Method::POST, &finish, None).await;
+    let ends: chrono::DateTime<chrono::Utc> =
+        body["session"]["endsAt"].as_str().unwrap().parse().unwrap();
+    let minutes = (ends - chrono::Utc::now()).num_minutes();
+    assert!((58..=60).contains(&minutes), "{minutes}");
+
+    // A setup that fails is said on the chat, and its agent starts anyway.
+    let broken = json!({ "settings": { "setupCommand": "exit 7" } });
+    patch(path.clone(), broken).await;
+    let sid = spawn_chat(&d, &project_id, "hello").await;
+    wait_for(&d, &sid, "a turn after the setup", |c| all_done(c, 1)).await;
+    let s = session(&d, &sid).await;
+    let note = s["workspace"]["note"].as_str().unwrap();
+    assert!(note.starts_with("The setup command failed"), "{note}");
+
+    // Ending a chat does not wait for its setup.
+    let hang = if cfg!(windows) {
+        "ping -n 120 127.0.0.1"
+    } else {
+        "sleep 120"
+    };
+    patch(path, json!({ "settings": { "setupCommand": hang } })).await;
+    let sid = spawn_chat(&d, &project_id, "hello").await;
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    while session(&d, &sid).await["displayStatus"] != "Setting up the worktree" {
+        assert!(tokio::time::Instant::now() < deadline, "no setup");
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    let ending = d.json(reqwest::Method::DELETE, format!("/sessions/{sid}"), None);
+    let (status, _) = tokio::time::timeout(Duration::from_secs(60), ending)
+        .await
+        .expect("the chat ends while its setup runs");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(session(&d, &sid).await["isTerminated"], true);
+    d.stop().await;
+}
+
+#[tokio::test]
 async fn marking_a_chat_done_and_reopening_it() {
     let d = Daemon::start().await;
     let work = tempfile::tempdir().unwrap();

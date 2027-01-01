@@ -13,6 +13,7 @@ use crate::app::App;
 use crate::{bots, chat};
 use crate::icons;
 use crate::inspector;
+use crate::settings::SendKey;
 use crate::theme::RADIUS_LG;
 use crate::ui::{self, Ui, Variant, glyph, spinner};
 use crate::wire::{TurnSettings, daemon_of};
@@ -119,7 +120,7 @@ pub fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, m: Message) -> El {
         ui::icon_button(&icons::ARROW_UP, "Send")
             .variant(Variant::Primary)
             .lead(mark)
-            .help("Send (Enter)")
+            .help(format!("Send ({})", SendKey::of(&app.prefs).label()))
             .disabled(closed || !draft.is_some_and(|d| d.can_send()))
             .on_press(submit)
             .build(&t)

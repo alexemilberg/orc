@@ -6,7 +6,7 @@ use std::time::Duration;
 use rune::{Cx, El, Tx, col, row};
 
 use super::calls::Attached;
-use super::choices::{DEFAULT_HARNESS, MODES_WAIT_MS, Pick, StartingMode, harness_id, harness_name};
+use super::choices::{MODES_WAIT_MS, Pick, StartingMode, harness_name};
 use super::editor::{self, Text};
 use super::pickers::{self, Picker};
 use super::{Choice, Source, attachments, dialog, models_of, slash};
@@ -54,19 +54,28 @@ pub struct Plan {
 
 pub fn plan(app: &App, s: &Start) -> Plan {
     let draft = app.composer.drafts.get(&s.key);
-    let harness = harness_id(draft.map_or("", |d| &d.harness)).to_owned();
+    let defaults = chat_defaults(&app.prefs);
+    // Until an agent is picked: the project's, else the default one.
+    let harness = match (draft.map_or("", |d| &d.harness), &s.to) {
+        ("", To::Project(id)) => defaults.first_harness(app.data.project(id).map_or("", |p| &p.default_agent)),
+        ("", To::Plain(_)) => defaults.first_plain_harness(),
+        (picked, _) => picked,
+    }
+    .to_owned();
     let picked = draft.map(|d| d.picked.clone()).unwrap_or_default();
     let source = Source::Agent { daemon: s.to.daemon().to_owned(), agent: harness.clone() };
+    let offers = models_of(app, &source);
+    let picked = defaults.with_agent(&harness, &picked, offers.as_ref().map_or(&[], |m| &m.models));
     if matches!(s.to, To::Plain(_)) {
         return Plan { harness, source, shown: picked.clone(), settings: picked, waiting: false, skipped: false };
     }
-    let defaults = chat_defaults(&app.prefs);
     let settled = app.composer.catalogs.get(&source).is_some_and(|c| c.settled);
-    let offered = models_of(app, &source).map(|m| m.permission_modes.clone()).unwrap_or_default();
-    let waiting = !defaults.is_built_in() && !settled;
+    let offered = offers.map(|m| m.permission_modes.clone()).unwrap_or_default();
+    let waiting = !defaults.is_built_in(&harness) && !settled;
     let settings = defaults.fitted(&picked, &offered);
     let shown = if waiting { defaults.under(&picked) } else { settings.clone() };
-    Plan { harness, source, settings, shown, waiting, skipped: !defaults.is_built_in() && settled && offered.is_empty() }
+    let skipped = !defaults.is_built_in(&harness) && settled && offered.is_empty();
+    Plan { harness, source, settings, shown, waiting, skipped }
 }
 
 /// Another project or computer has its own models and modes: its chat starts from the defaults.
@@ -162,18 +171,20 @@ pub fn start_queued(app: &mut App) {
 pub fn start_chat(app: &mut App, project: &str, prompt: &str, done: impl FnOnce(&mut App, Result<String, String>, &mut Tx) + Send + 'static) {
     let (defaults, project, prompt) = (chat_defaults(&app.prefs), project.to_owned(), prompt.trim().to_owned());
     let daemon = daemon_of(&project).to_owned();
+    let harness = defaults.first_harness(app.data.project(&project).map_or("", |p| &p.default_agent)).to_owned();
     app.spawn(
         move |api| {
-            let offered = if defaults.is_built_in() {
-                vec![]
+            let offered = if defaults.is_built_in(&harness) {
+                Default::default()
             } else {
-                // Without its agent's modes in time, the chat starts without the default.
+                // Without what its agent offers in time, the chat starts without the defaults.
                 let (tell, hear) = std::sync::mpsc::channel();
-                let (api, daemon) = (api.clone(), daemon_of(&project).to_owned());
-                std::thread::spawn(move || drop(tell.send(api.agent_models(&daemon, DEFAULT_HARNESS))));
-                hear.recv_timeout(Duration::from_millis(MODES_WAIT_MS)).ok().and_then(Result::ok).map(|m| m.permission_modes).unwrap_or_default()
+                let (api, daemon, agent) = (api.clone(), daemon_of(&project).to_owned(), harness.clone());
+                std::thread::spawn(move || drop(tell.send(api.agent_models(&daemon, &agent))));
+                hear.recv_timeout(Duration::from_millis(MODES_WAIT_MS)).ok().and_then(Result::ok).unwrap_or_default()
             };
-            let with = Choice::from_settings(DEFAULT_HARNESS, &defaults.fitted(&TurnSettings::default(), &offered));
+            let run = defaults.with_agent(&harness, &TurnSettings::default(), &offered.models);
+            let with = Choice::from_settings(&harness, &defaults.fitted(&run, &offered.permission_modes));
             api.start_chat(&project, &prompt, &with, &Attached::default()).map(|chat| chat.id).map_err(|e| e.message)
         },
         move |app, res, tx| {
@@ -181,6 +192,14 @@ pub fn start_chat(app: &mut App, project: &str, prompt: &str, done: impl FnOnce(
             done(app, res, tx);
         },
     );
+}
+
+/// What a plain chat or a bot on the computer starts with: `harness`, else the default agent, with its defaults.
+pub fn plain_choice(app: &App, daemon: &str, harness: Option<&str>) -> Choice {
+    let defaults = chat_defaults(&app.prefs);
+    let harness = harness.unwrap_or(defaults.first_plain_harness()).to_owned();
+    let offers = models_of(app, &Source::Agent { daemon: daemon.to_owned(), agent: harness.clone() });
+    Choice::from_settings(&harness, &defaults.with_agent(&harness, &TurnSettings::default(), offers.as_ref().map_or(&[], |m| &m.models)))
 }
 
 // ── The box ──
@@ -232,7 +251,7 @@ pub fn parts(app: &App, ui: &mut Ui, s: &Start, missing: bool, look: impl FnOnce
         controls: row().w_full().gap(8.0).center_y().justify_between().child(left).child(right),
         slash: commands,
         closed: missing || starting,
-        skip_note: plan.skipped.then(|| format!("Couldn't check {agent}'s modes, so this chat starts without your default mode.")),
+        skip_note: plan.skipped.then(|| format!("Couldn't check what {agent} offers, so this chat starts without your defaults.")),
     }
 }
 

@@ -8,7 +8,7 @@ const at = (ms: number) => new Date(START + ms).toISOString();
 function setup() {
 	const state = {
 		focused: false,
-		settings: { needsInput: true, finished: true },
+		settings: { needsInput: true, finished: true, sound: true },
 		session: { displayName: "Fix login", isTerminated: false } as Record<string, unknown>,
 		turns: [] as unknown[],
 		messages: [] as unknown[],
@@ -175,7 +175,7 @@ describe("ChatNotifier", () => {
 
 	it("follows the settings", async () => {
 		const t = setup();
-		t.state.settings = { needsInput: false, finished: false };
+		t.state.settings = { needsInput: false, finished: false, sound: true };
 		t.state.activities = [approval("a1", "npm install")];
 		t.send("waiting_input", 0);
 		await settle();

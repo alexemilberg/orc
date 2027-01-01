@@ -103,10 +103,10 @@ fn apply(app: &mut App) {
 pub struct Palette {
     pub bg: Color,
     sidebar: Color,
-    panel: Color,
+    pub panel: Color,
     element: Color,
-    text: Color,
-    muted: Color,
+    pub text: Color,
+    pub muted: Color,
     pub accent: Color,
     primary: Color,
     red: Color,

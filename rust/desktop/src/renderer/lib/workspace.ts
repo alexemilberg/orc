@@ -28,3 +28,10 @@ export function worktreeOutcome(session: SessionView): WorktreeOutcome | null {
 	}
 	return null;
 }
+
+/** What went wrong in the project's setup of a live chat's worktree; the only thing noted on one that is ready. */
+export function setupProblem(session: SessionView): string | null {
+	const workspace = session.workspace;
+	if (session.isTerminated || workspace?.kind !== "worktree" || workspace.state !== "ready") return null;
+	return workspace.note || null;
+}

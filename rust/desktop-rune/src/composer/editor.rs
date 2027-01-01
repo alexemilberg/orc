@@ -7,6 +7,7 @@ use rune_kit::{TextArea, TextAreaMetrics};
 
 use super::{Source, attachments, slash};
 use crate::app::App;
+use crate::settings::SendKey;
 use crate::theme::{BODY, LABEL, RADIUS, RADIUS_PANEL};
 use crate::ui::{Ui, label};
 
@@ -53,6 +54,7 @@ pub fn text(app: &App, ui: &Ui, x: Text, submit: impl Fn(&mut App, &mut Tx) + 's
         .disabled(x.disabled)
         .read_only(x.read_only)
         .scroll_bar(true)
+        .return_inserts_newline(SendKey::of(&app.prefs) == SendKey::ModEnter)
         .on_edit(move |app: &mut App| &mut app.composer.draft(&own).edit)
         .on_input_paste(move |app: &mut App, content: &ClipboardContent, _: &mut Tx| attachments::paste(app, &paste_key, content))
         .on_submit(submit);

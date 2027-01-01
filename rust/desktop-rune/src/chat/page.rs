@@ -1,7 +1,7 @@
 //! The chat's page: its bar of tabs, the notes over the transcript, the message box, and the details
 //! rail beside them.
 
-use rune::{Cx, El, Tx, col, row};
+use rune::{Cx, El, ScrollSpec, Tx, col, row};
 
 use super::rows::{Look, banner};
 use super::{tab_strip, transcript};
@@ -11,7 +11,8 @@ use crate::composer;
 use crate::icons;
 use crate::inspector;
 use crate::platform;
-use crate::ui::{self, Size, Ui, Variant};
+use crate::theme::CAPTION;
+use crate::ui::{self, Scrolls as _, Size, Ui, Variant};
 use crate::wire::{SessionView, is_remote};
 
 pub fn view(app: &App, cx: &mut Cx<App>, ui: &mut Ui, id: &str) -> El {
@@ -26,7 +27,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, ui: &mut Ui, id: &str) -> El {
     }
 
     // The chat stays under a tab, so its scroll and draft survive.
-    let mut chat = col().w_full().h_full().children(worktree_note(app, ui, s));
+    let mut chat = col().w_full().h_full().children(worktree_note(app, ui, s)).children(setup_note(ui, s));
     chat = chat.child(transcript::view(app, ui, id, Look::Chat)).child(message_box(app, cx, ui, s));
     let mut body = col().w_full().grow(1.0).shrink().min_h(0.0);
     match tabs.active_tab() {
@@ -117,6 +118,19 @@ fn worktree_note(app: &App, ui: &Ui, s: &SessionView) -> Option<El> {
     Some(column(banner(&ui.t, false, message, None, body)))
 }
 
+/// What went wrong in the project's setup of a live chat's worktree; the only thing noted on one that is ready.
+fn setup_problem(s: &SessionView) -> Option<&str> {
+    let w = s.workspace.as_ref().filter(|w| !s.is_terminated && w.kind == "worktree" && w.state == "ready")?;
+    w.note.as_deref().filter(|n| !n.is_empty())
+}
+
+fn setup_note(ui: &Ui, s: &SessionView) -> Option<El> {
+    let t = &ui.t;
+    let why = ui::label(setup_problem(s)?, CAPTION.mono(), t.muted).wrap_anywhere().selectable(true);
+    let body = col().key("setup-problem").w_full().max_h(192.0).pl(24.0).scroll(ScrollSpec { stick_bottom: false }).child(why).bar(t);
+    Some(column(banner(t, false, "The worktree's setup did not finish. The agent works without it.", None, Some(body))))
+}
+
 fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, s: &SessionView) -> El {
     let conversation = app.data.conversation(&s.id).conversation;
     let placeholder = match conversation.as_ref().map_or("connecting", |c| c.controller.as_str()) {
@@ -133,6 +147,15 @@ fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, s: &SessionView) -> El 
 mod tests {
     use super::*;
     use crate::wire::Workspace;
+
+    #[test]
+    fn a_ready_worktrees_note_is_about_its_setup() {
+        let w = Workspace { kind: "worktree".into(), state: "ready".into(), note: Some("npm ci failed".into()), ..Default::default() };
+        let mut s = SessionView { workspace: Some(w), ..Default::default() };
+        assert_eq!(setup_problem(&s), Some("npm ci failed"));
+        s.is_terminated = true;
+        assert_eq!(setup_problem(&s), None);
+    }
 
     #[test]
     fn an_ended_chat_says_what_became_of_its_worktree() {

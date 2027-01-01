@@ -5,9 +5,11 @@ use rune::{Cursor, Cx, El, HelpLook, KeyEvent, Tx, col, row};
 use crate::peek::{self, Side};
 use crate::app::{App, FEATURES, MAIN_WINDOW, Mode, Page};
 use crate::ui::{self, Ui};
-use crate::{board, bots, chat, composer, platform, projects, schedules, sidebar};
+use crate::{board, bots, chat, composer, platform, projects, schedules, settings, sidebar};
 
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
+    // First: what is measured below is in the zoomed window's points.
+    cx.zoom(settings::zoom(&app.prefs) as f32 / 100.0);
     let window = cx.window_key().filter(|k| k.starts_with("chat:")).unwrap_or(MAIN_WINDOW).to_owned();
     let mut ui = Ui { t: app.theme.clone(), layer: Vec::new(), window, size: cx.window_size(), dialog: false };
     let ui = &mut ui;

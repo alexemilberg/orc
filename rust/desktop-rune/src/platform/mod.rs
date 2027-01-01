@@ -3,6 +3,7 @@
 mod closing;
 mod connections;
 mod daemons;
+mod login;
 mod notifier;
 mod open_in;
 mod pointer;
@@ -19,12 +20,13 @@ use rune::Tx;
 use serde::{Deserialize, Serialize};
 
 pub use closing::{CloseAction, close_action, set_close_action};
+pub use login::{refresh as refresh_login, set_starts_at_login, starts_at_login};
 pub use open_in::button::{open_in_button, target_icon};
-pub use open_in::{OpenTarget, open_targets, set_open_in_default, set_open_in_terminal};
+pub use open_in::{OpenTarget, main_target, open_targets, set_open_in_default, set_open_in_terminal};
 pub use pointer::in_window as pointer_in_window;
 pub use region::{locale, time_zone};
 pub use titlebar::titlebar;
-pub use update::{Update, check_for_updates, install_update, update};
+pub use update::{Update, auto_update, check_for_updates, download_update, install_update, set_auto_update, update};
 pub use windows::{chat_windows, open_chat_window, run};
 
 use crate::app::{App, Feature, Notice};
@@ -41,6 +43,9 @@ pub struct State {
     tray: Option<rune::Tray>,
     open_in: open_in::State,
     updater: update::State,
+    login: login::State,
+    /// The daemons, the tray and the updater are started, once.
+    started: bool,
     /// The daemons are being stopped; the app ends once they have.
     quitting: bool,
 }
@@ -58,6 +63,8 @@ impl State {
             tray: None,
             open_in: open_in::State::new(prefs),
             updater: Default::default(),
+            login: Default::default(),
+            started: false,
             quitting: false,
         }
     }
@@ -98,11 +105,13 @@ const NOTIFICATIONS: &str = "orc.notifications";
 pub struct Notifications {
     pub needs_input: bool,
     pub finished: bool,
+    /// Whether either makes a sound.
+    pub sound: bool,
 }
 
 impl Default for Notifications {
     fn default() -> Self {
-        Self { needs_input: true, finished: true }
+        Self { needs_input: true, finished: true, sound: true }
     }
 }
 
@@ -159,7 +168,7 @@ pub fn change_connections(
 // ── Shared by the platform's parts ──
 
 /// This build's version; `dev` where the build was not given one, which matches every daemon.
-fn app_version() -> &'static str {
+pub fn app_version() -> &'static str {
     option_env!("ORC_VERSION").unwrap_or("dev")
 }
 

@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import type { ProjectSummary, SessionView } from "../../shared/bridge";
 import { daemonOf } from "../../shared/daemon-ids";
 import { api } from "../lib/api";
-import { APPROVAL_MODE_LABELS, APPROVAL_MODES } from "../lib/chat-defaults";
+import { APPROVAL_MODE_LABELS, APPROVAL_MODES, firstHarness, useChatDefaults } from "../lib/chat-defaults";
 import { HARNESSES } from "../lib/composer-settings";
 import {
 	defaultTiming,
@@ -103,7 +103,9 @@ export function ScheduleDialogHost({ projects, daemons, daemonLabels }: { projec
 	const [name, setName] = useState("");
 	const [prompt, setPrompt] = useState("");
 	const [timing, setTiming] = useState<Timing>(() => defaultTiming());
-	const [harness, setHarness] = useState(DEFAULT_HARNESS);
+	const defaults = useChatDefaults();
+	const [pickedHarness, setHarness] = useState<string | null>(null);
+	const harness = pickedHarness ?? firstHarness(defaults, projects.find((p) => p.id === projectId)?.defaultAgent);
 	const [approval, setApproval] = useState<string>(DEFAULT_APPROVAL);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -137,7 +139,7 @@ export function ScheduleDialogHost({ projects, daemons, daemonLabels }: { projec
 		setName("");
 		setPrompt("");
 		setTiming(defaultTiming());
-		setHarness(DEFAULT_HARNESS);
+		setHarness(null);
 		setApproval(DEFAULT_APPROVAL);
 		// Only on opening.
 	}, [req.seq, req.open]);

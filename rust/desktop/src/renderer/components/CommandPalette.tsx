@@ -173,7 +173,7 @@ function buildItems({
 			items.push({ id: "chat:undo-done", group: "chat", label: "Undo done", keywords: ["reopen", "keep"], whenEmpty: true, icon: Undo2, hint: `Ends ${endsAtLabel(s.endsAt)}`, run: () => void setChatFinished(s, false) });
 		} else {
 			items.push(
-				{ id: "chat:done", group: "chat", label: "Mark chat as done", keywords: ["end", "finish", "complete"], whenEmpty: true, icon: CircleCheck, hint: "Ends in 12 h", run: () => void setChatFinished(s, true) },
+				{ id: "chat:done", group: "chat", label: "Mark chat as done", keywords: ["end", "finish", "complete"], whenEmpty: true, icon: CircleCheck, hint: "Ends later", run: () => void setChatFinished(s, true) },
 				s.doneAt
 					? { id: "chat:unarchive", group: "chat", label: "Unarchive chat", keywords: ["reopen", "restore"], whenEmpty: true, icon: ArchiveArrowUp, run: () => void unarchiveChat(s) }
 					: { id: "chat:archive", group: "chat", label: "Archive chat…", keywords: ["hide", "keep"], whenEmpty: true, icon: Archive, run: () => archiveChat(s) },
@@ -187,7 +187,7 @@ function buildItems({
 			const branch = s.branch;
 			items.push({ id: "chat:branch", group: "chat", label: "Copy branch name", keywords: [branch], icon: Copy, hint: branch, run: () => void getBridge().copyText(branch) });
 		}
-		// Only for a chat marked done: one that should not wait out its 12 hours.
+		// Only for a chat marked done: one that should not wait out its time.
 		if (s.endsAt && !s.isTerminated) {
 			items.push({ id: "chat:end", group: "chat", label: "End chat now…", keywords: ["stop", "terminate", "kill", "remove worktree"], icon: CircleStop, run: () => onEnd(s) });
 		}

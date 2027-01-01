@@ -1,4 +1,5 @@
 import type { ChatWindowTarget } from "./chat-window";
+import type { AppSettings, AppSettingsChange } from "./app-settings";
 import type { ChatToOpen, NotificationSettings } from "./notifications";
 import type { OpenInResult, OpenTargets } from "./open-in";
 import type { CursorPoint, DesktopWindowState, WindowBounds, WindowControl } from "./window-chrome";
@@ -121,6 +122,8 @@ export type UpdatePhase =
 	| { phase: "unsupported" }
 	| { phase: "idle"; checkedAt?: string }
 	| { phase: "checking" }
+	/** Found, but updates do not download on their own (Settings → General). */
+	| { phase: "available"; version: string }
 	| { phase: "downloading"; version: string; percent: number }
 	| { phase: "ready"; version: string }
 	| { phase: "error"; message: string };
@@ -173,6 +176,8 @@ export interface ProjectSummary {
 	kind: string;
 	sessionPrefix: string;
 	folderMissing: boolean;
+	/** The agent set for the project's new chats; missing when none is. */
+	defaultAgent?: string;
 }
 
 /** `Project` from `GET /api/v1/projects/{id}` and `POST /api/v1/projects`. */
@@ -185,6 +190,27 @@ export interface Project {
 	defaultBranch: string;
 	folderMissing: boolean;
 	agent: string;
+	/** Missing from a daemon older than project settings. */
+	settings?: ProjectSettings;
+}
+
+/** `Project.settings`; empty means the default. */
+export interface ProjectSettings {
+	/** The branch new chats start from. */
+	baseBranch: string;
+	agent: string;
+	/** Run in each new worktree before its agent starts. */
+	setupCommand: string;
+	/** Files git ignores that each new worktree gets a copy of. */
+	copyFiles: string[];
+}
+
+/** `GET /api/v1/settings`: one daemon's own settings. */
+export interface DaemonSettings {
+	/** How long a chat marked done waits before it ends. */
+	endAfterMinutes: number;
+	branchPrefix: string;
+	maxBotTasks: number;
 }
 
 
@@ -683,12 +709,17 @@ export interface OrcBridge {
 	getUpdateState(): Promise<UpdateState>;
 	/** Returns an unsubscribe function. */
 	onUpdateState(listener: (state: UpdateState) => void): () => void;
-	/** Looks for a newer release now; a found one downloads in the background. */
+	/** Looks for a newer release now; a found one downloads in the background, unless that is switched off. */
 	checkForUpdates(): Promise<void>;
+	/** Downloads the update that is `available`. */
+	downloadUpdate(): Promise<void>;
 	/** Quits, installs the downloaded update and starts the new version. False when none is ready. */
 	installUpdate(): Promise<boolean>;
 	/** Matches the native window (background, system color scheme) to the app's theme. */
 	setWindowTheme(theme: WindowTheme): Promise<void>;
+	getAppSettings(): Promise<AppSettings>;
+	/** Changes the given settings and leaves the others; resolves to all of them. Rejects when they could not be saved. */
+	updateAppSettings(change: AppSettingsChange): Promise<AppSettings>;
 	/** What closing the main window does. */
 	getCloseSettings(): Promise<CloseSettings>;
 	/** Saves the choice; false when it could not be saved. */
@@ -736,6 +767,9 @@ export const IPC = {
 	updateState: "orc:update:state",
 	updateCheck: "orc:update:check",
 	updateInstall: "orc:update:install",
+	updateDownload: "orc:update:download",
+	appSettingsGet: "orc:app-settings:get",
+	appSettingsUpdate: "orc:app-settings:update",
 	themeSet: "orc:theme:set",
 	closeGet: "orc:close:get",
 	closeSet: "orc:close:set",

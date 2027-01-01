@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import { IPC, type OrcBridge, type ChangeEvent, type CloneEvent, type CloneInput, type ConnectionChange, type ConnectionResult, type ConnectionsView, type DaemonInfo, type DaemonRequest, type UpdateState } from "./shared/bridge";
 import type { ChatWindowTarget } from "./shared/chat-window";
+import type { AppSettings, AppSettingsChange } from "./shared/app-settings";
 import type { ChatToOpen, NotificationSettings } from "./shared/notifications";
 import type { OpenInResult, OpenTargets } from "./shared/open-in";
 import type { WindowTheme } from "./shared/window-theme";
@@ -86,6 +87,9 @@ const bridge: OrcBridge = {
 		};
 	},
 	checkForUpdates: () => ipcRenderer.invoke(IPC.updateCheck) as Promise<void>,
+	downloadUpdate: () => ipcRenderer.invoke(IPC.updateDownload) as Promise<void>,
+	getAppSettings: () => ipcRenderer.invoke(IPC.appSettingsGet) as Promise<AppSettings>,
+	updateAppSettings: (change: AppSettingsChange) => ipcRenderer.invoke(IPC.appSettingsUpdate, change) as Promise<AppSettings>,
 	installUpdate: () => ipcRenderer.invoke(IPC.updateInstall) as Promise<boolean>,
 	setWindowTheme: (theme: WindowTheme) => ipcRenderer.invoke(IPC.themeSet, theme) as Promise<void>,
 	getCloseSettings: () => ipcRenderer.invoke(IPC.closeGet) as Promise<CloseSettings>,

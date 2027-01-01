@@ -12,7 +12,8 @@ use super::{Schedule, Target, daemon_name, ready_daemons};
 use crate::app::{App, MAIN_WINDOW, Mode};
 use crate::platform;
 use crate::settings::controls::{self, Choice, Field, Select, field_box, field_kit};
-use crate::settings::APPROVALS;
+use crate::composer::HARNESSES;
+use crate::settings::{APPROVALS, chat_defaults};
 use crate::theme::{BODY, LABEL, Theme};
 use crate::ui::{Modal, Ui, Variant, button, error_text, label};
 use crate::wire::daemon_of;
@@ -20,7 +21,6 @@ use crate::wire::daemon_of;
 /// Unattended runs stop at approval prompts, so a new schedule starts in Auto.
 const DEFAULT_APPROVAL: &str = "auto";
 const MAX_NAME: usize = 100;
-const HARNESSES: [(&str, &str); 5] = [("claude-code", "Claude Code"), ("codex", "Codex"), ("opencode", "OpenCode"), ("cursor", "Cursor"), ("grok", "Grok")];
 /// The computer plain chats were last started on.
 const LAST_DAEMON: &str = "orc.chat.daemon";
 
@@ -46,6 +46,7 @@ pub struct Form {
     date: DateFieldState,
     minute: NumberFieldState,
     cron: TextEdit,
+    /// Empty until picked: the project's agent, else the default one.
     harness: String,
     approval: String,
     saving: bool,
@@ -75,7 +76,6 @@ pub fn open(app: &mut App, target: Target, tx: &mut Tx) {
     let mut f = Form {
         open: true,
         window: tx.window_key().unwrap_or(MAIN_WINDOW).to_owned(),
-        harness: DEFAULT_HARNESS.into(),
         approval: DEFAULT_APPROVAL.into(),
         project: app.data.projects.iter().find(|p| !p.folder_missing).map(|p| p.id.clone()),
         ..Form::default()
@@ -90,7 +90,7 @@ pub fn open(app: &mut App, target: Target, tx: &mut Tx) {
             f.chat = s.session_id.clone().filter(|_| !f.routine);
             f.name = TextEdit::new(s.name.clone());
             f.prompt = TextEdit::new(s.prompt.clone());
-            f.harness = s.harness.clone().filter(|h| !h.is_empty()).unwrap_or(f.harness);
+            f.harness = s.harness.clone().filter(|h| !h.is_empty()).unwrap_or_else(|| DEFAULT_HARNESS.into());
             f.approval = s.permission_mode.clone().unwrap_or_default();
             f.set_timing(Timing::of(s.cron.as_deref(), s.run_at.as_deref(), &place, now));
             f.editing = Some(*s);
@@ -132,7 +132,7 @@ fn can_save(f: &Form) -> bool {
 }
 
 /// The fields to send and where a new one goes, or what is missing.
-fn asked(f: &Form) -> Result<(Fields, Goes), &'static str> {
+fn asked(f: &Form, harness: String) -> Result<(Fields, Goes), &'static str> {
     let trigger = f.timing().trigger(&Place::here())?;
     if f.prompt.text.trim().is_empty() {
         return Err(if f.routine { "Write what it should do." } else { "Write the prompt to send." });
@@ -147,7 +147,7 @@ fn asked(f: &Form) -> Result<(Fields, Goes), &'static str> {
     let fields = Fields {
         name: Some(f.name.text.trim().to_owned()).filter(|n| !n.is_empty()),
         prompt: f.prompt.text.clone(),
-        harness: own_chats.then(|| f.harness.clone()),
+        harness: own_chats.then_some(harness),
         permission_mode: own_chats.then(|| f.approval.clone()),
         trigger,
         // An edited schedule keeps its time zone: its times are shown, and read, in it.
@@ -156,12 +156,20 @@ fn asked(f: &Form) -> Result<(Fields, Goes), &'static str> {
     Ok((fields, goes))
 }
 
+/// The agent its chats start with.
+fn harness(app: &App) -> String {
+    let f = &app.schedules.form;
+    let own = f.project.as_deref().and_then(|id| app.data.project(id)).map_or("", |p| &p.default_agent);
+    if f.harness.is_empty() { chat_defaults(&app.prefs).first_harness(own).to_owned() } else { f.harness.clone() }
+}
+
 fn save(app: &mut App, _: &mut Tx) {
+    let harness = harness(app);
     let f = &mut app.schedules.form;
     if !can_save(f) {
         return;
     }
-    let (fields, goes) = match asked(f) {
+    let (fields, goes) = match asked(f, harness) {
         Ok(ok) => ok,
         Err(e) => {
             f.error = Some(e.into());
@@ -357,8 +365,9 @@ fn when(app: &App, ui: &mut Ui, kit: &Kit) -> El {
 fn runs_with(app: &App, ui: &mut Ui) -> El {
     let t = ui.t.clone();
     let f = &app.schedules.form;
+    let harness = harness(app);
     let choices = HARNESSES.iter().map(|h| Choice::new(h.0, h.1)).collect();
-    let agent = Select { key: "schedule-agent", label: "Agent", value: Some(&f.harness), placeholder: "None", disabled: f.saving, choices };
+    let agent = Select { key: "schedule-agent", label: "Agent", value: Some(&harness), placeholder: "None", disabled: f.saving, choices };
     let agent = agent.show(app, ui, |app, id, _| app.schedules.form.harness = id.to_owned());
     // Only a schedule made without one, over the API, has none.
     let unset = f.editing.as_ref().filter(|s| s.permission_mode.as_deref().unwrap_or_default().is_empty()).map(|_| Choice::new("", "Agent's default"));

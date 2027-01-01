@@ -29,6 +29,7 @@ pub mod fs_dirs;
 mod git;
 pub mod paths;
 pub mod plugins;
+pub mod preferences;
 pub mod projects;
 pub mod pull_requests;
 pub mod router;
@@ -40,6 +41,7 @@ pub mod sessions;
 pub mod settings;
 pub mod workspace_git;
 pub mod worktree;
+mod worktree_setup;
 
 /// This build's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

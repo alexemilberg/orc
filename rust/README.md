@@ -13,7 +13,7 @@ that start with `backend/` or `frontend/` are in
 | `crates/orc-acp` | An Agent Client Protocol client: JSON-RPC over an agent process's stdio |
 | `crates/orc-claude` | Our own Claude Code driver: an ACP agent over Claude Code's headless stream-json protocol, served by `orcd claude-acp` (see [Chat](#chat)) |
 | `crates/orc-codex` | Our own Codex driver: an ACP agent over `codex app-server`, served by `orcd codex-acp` (see [Chat](#chat)) |
-| `crates/orc-store` | SQLite storage: versioned migrations, projects, sessions and their conversations, the `change_log` and its live broadcast |
+| `crates/orc-store` | SQLite storage: versioned migrations, settings, projects, sessions and their conversations, the `change_log` and its live broadcast |
 | `crates/orcd` | The `orcd` binary (`serve`, `status`, `version`, `claude-acp`, `codex-acp`); `fake-acp-agent`, a scripted ACP agent, `fake-claude`, a scripted Claude Code, and `fake-codex`, a scripted Codex, for tests and demos; the end-to-end tests (`tests/api.rs`), which run them |
 | `desktop/` | Slim Electron + React supervisor (shadcn primitives, design tokens taken over from the old app) |
 | `tools/release` | orc's version: check and bump it (see [Releases](#releases)) |
@@ -68,7 +68,8 @@ are listed in this file.
 | Endpoint | Auth | Notes |
 | --- | --- | --- |
 | `GET /healthz`, `GET /readyz` | none | `{status, service, pid, version}`, as the Go probes |
-| `GET /api/v1/daemon` | token | Rust-only: version, pid, start time, home and data folders, and `features`: what an older daemon would ignore silently (`firstMessageAttachments`: `POST /sessions` takes images and files; `bots`: it has [Bots](#bots); `botHarness`: a bot can be made on another agent than Claude Code) |
+| `GET /api/v1/daemon` | token | Rust-only: version, pid, start time, home and data folders, and `features`: what an older daemon would ignore silently (`firstMessageAttachments`: `POST /sessions` takes images and files; `bots`: it has [Bots](#bots); `botHarness`: a bot can be made on another agent than Claude Code; `settings`: it has `/settings`, and projects have settings) |
+| `GET /api/v1/settings`, `PATCH` | token | Rust-only: `{settings: {endAfterMinutes, branchPrefix, maxBotTasks}}`, this daemon's own settings; `PATCH` takes the fields to change → the same. `endAfterMinutes` (720; 0 to 43,200) is how long a chat marked done waits before it ends, `branchPrefix` (`orchestrator`; empty for that again) the first part of new chats' branches, `maxBotTasks` (3; 1 to 10) how many tasks a bot runs at once. 400 `INVALID_SETTING` |
 | `GET /api/v1/projects` | token | `{projects: ProjectSummary[]}`, active projects ordered by id |
 | `POST /api/v1/projects` | token | `AddProjectInput` (`path`, `name`, `projectId`, `clonePreparationId`) → 201 `{project}` |
 | `POST /api/v1/projects/clone` | token | `CloneProjectInput` (`remoteUrl`, `destinationParent`, `name`, `projectId`) → 201 `{project}`: clones on the daemon's machine, then registers. See [Cloning a project](#cloning-a-project) |
@@ -77,7 +78,8 @@ are listed in this file.
 | `POST /api/v1/projects/clone/prepare/stream` | token | The same as SSE: `data: {"progress": {phase, attempt, percent}}` frames, then one `{"result": …}` or `{"error": …}` |
 | `POST /api/v1/projects/clone/cleanup` | token | `{path, preparationId, keepCheckout}` → 204: removes an unregistered prepared clone, or keeps it and drops orc's claim |
 | `GET /api/v1/fs/dirs[?path=]` | token | `{path, parent, entries: [{name, path, gitRepo}], truncated}`: the subfolders of a folder on the daemon's machine (home by default), without dotted names, at most 500 |
-| `GET /api/v1/projects/{id}` | token | `{status: "ok", project}` |
+| `GET /api/v1/projects/{id}` | token | `{status: "ok", project}`. Rust-only: `project.settings`, and `defaultAgent` in the list where one is set |
+| `PATCH /api/v1/projects/{id}` | token | Rust-only: `{settings: {baseBranch?, agent?, setupCommand?, copyFiles?}}`, the fields to change (empty for the default) → `{project}`. See [Worktrees](#worktrees). 400 `INVALID_SETTING` or `BRANCH_NOT_FOUND` |
 | `DELETE /api/v1/projects/{id}` | token | Archives the registration; files are untouched. `{projectId, removedStorageDir: false}` |
 | `GET /api/v1/agents/accounts[?refresh=true]` | token | `AgentAccountsResponse` with `device-claude` and, where Codex is installed, `device-codex`: each one's plan and usage limits. See [Usage limits](#usage-limits) |
 | `GET /api/v1/events` | token | SSE change stream: `?after=<seq>\|latest`, `Last-Event-ID`, `cursor` and `heartbeat` frames, `X-Orc-Event-After` |
@@ -86,7 +88,7 @@ are listed in this file.
 | `GET /api/v1/sessions/{id}` | token | `{session}` |
 | `DELETE /api/v1/sessions/{id}` | token | Ends the chat: stops the agent, cancels open work. `{ok: true, sessionId}` |
 | `POST /api/v1/sessions/{id}/done`, `DELETE .../done` | token | Rust-only: marks the chat done (the desktop calls it archived) or reopens it → `{session}`. Only a label: the agent keeps running, and a message reopens the chat. It calls off a scheduled end (`.../finish`): the two are exclusive. While set the view has `doneAt`, and `status` is `done` unless the agent is working or asking. An ended chat cannot be marked done (409 `SESSION_TERMINATED`) |
-| `POST /api/v1/sessions/{id}/finish`, `DELETE .../finish` | token | Rust-only: marks the chat done for good, or takes that back → `{session}`. It clears `doneAt`: the two are exclusive, so taking it back leaves an open chat. Nothing stops yet: the view gets `endsAt` (12 hours on; marking again keeps the first time) and `status` is `done` unless the agent is working or asking. Every minute the daemon ends chats whose `endsAt` has passed, as `DELETE /sessions/{id}` does (the agent stops, the worktree is cleaned up), also those that came due while it was down; a message or `DELETE` racing the sweeper wins. A message clears `endsAt`. An ended chat keeps `displayStatus` `Terminated` (the desktop shows Done). An ended chat cannot be finished (409 `SESSION_TERMINATED`) |
+| `POST /api/v1/sessions/{id}/finish`, `DELETE .../finish` | token | Rust-only: marks the chat done for good, or takes that back → `{session}`. It clears `doneAt`: the two are exclusive, so taking it back leaves an open chat. Nothing stops yet: the view gets `endsAt` (12 hours on, unless [set](#api-compatibility) otherwise; marking again keeps the first time) and `status` is `done` unless the agent is working or asking. Every minute the daemon ends chats whose `endsAt` has passed, as `DELETE /sessions/{id}` does (the agent stops, the worktree is cleaned up), also those that came due while it was down; a message or `DELETE` racing the sweeper wins. A message clears `endsAt`. An ended chat keeps `displayStatus` `Terminated` (the desktop shows Done). An ended chat cannot be finished (409 `SESSION_TERMINATED`) |
 | `GET /api/v1/sessions/{id}/conversation` | token | `ConversationSnapshotResponse`: turns, messages, activities (the whole conversation; no paging yet). Rust-only `background`: the commands and agents that run on after the tool call that started them, `[{id, kind, description, command, toolCallId, startedAt}]` with `kind` `shell`, `agent` or `other` (Claude Code only; empty once its agent stops) |
 | `GET /api/v1/sessions/{id}/pr[?refresh=true]` | token | The pull requests attached to the chat → `{sessionId, prs, linkedPrs: [], problem?}`, as last read; see [Pull requests](#pull-requests). `refresh` first asks their hosts and attaches those opened from the chat's branch; what could not be asked is the `problem` (`{code, message}`), with `prs` as known before |
 | `POST /api/v1/sessions/{id}/pr`, `DELETE .../pr?url=` | token | Rust-only: attaches a pull request, `{pr}` being its link, `#12` (in the chat's repository) or `owner/name#12`, or detaches one → as `GET`. 400 `INVALID_PR_REFERENCE` or `PR_URL_UNSUPPORTED`, 404 `PR_NOT_FOUND` or `PR_NOT_ATTACHED`, 409 `NO_FORGE_REMOTE`, `FORGE_CLI_MISSING` or `FORGE_NOT_SIGNED_IN`, 502 `FORGE_FAILED` |
@@ -703,9 +705,24 @@ Each chat works in `<data>/worktrees/<project id>/<session id>`, on a new
 branch `orchestrator/<session id>` (`-2`, `-3`, ... when that name is taken).
 The branch starts from the repository's default: the cached `origin/HEAD`, or
 `origin`'s HEAD when nothing is cached, fetched first so the chat starts from
-the latest commit. A repository with no remote starts from the project's
+the latest commit. The project's `baseBranch` setting names another branch
+(`origin`'s, else the local one). A repository with no remote starts from the project's
 current branch (or commit). The project folder itself is never checked out
-onto the session branch.
+onto the session branch. The `branchPrefix` setting replaces `orchestrator`.
+
+A project's settings can also make each new worktree ready to work in, before
+its agent starts:
+
+- `copyFiles`: files git ignores to copy from the project's folder (`.env`,
+  `config/*.local`; git pathspecs). Files that are not ignored are left out, and
+  a file the worktree already has stays.
+- `setupCommand`: one line for the system's shell (`cmd` on Windows, else
+  `sh`), run in the worktree, such as `npm ci`. It is stopped after 20 minutes,
+  or when the chat ends.
+
+Meanwhile `displayStatus` and `workspace.note` are "Setting up the worktree".
+When something fails the agent starts all the same, and `workspace.note` has
+what went wrong.
 
 While the worktree is created the session's `displayStatus` is "Preparing the
 worktree" and its `workspace` is `{kind: "worktree", state: "preparing", note:

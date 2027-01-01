@@ -1,5 +1,6 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentAccount, ChangeEvent, ConversationSkillsResponse, ConversationSnapshot, DaemonInfo, DaemonState, ModelsResponse, ProjectSummary, SessionView, UpdateState } from "../shared/bridge";
+import type { AppSettings, AppSettingsChange } from "../shared/app-settings";
 import { daemonOf, LOCAL_DAEMON, qualify } from "../shared/daemon-ids";
 import { api } from "./lib/api";
 import { isBotSession, type Bot, type BotGrant, type BotMemory, type BotPlugin, type BotTask } from "./lib/bots";
@@ -165,6 +166,30 @@ export function useUsage(daemonId: string | null): UsageState {
 export type Daemons = DaemonInfo[] | null;
 
 const DaemonsContext = createContext<Daemons>(null);
+
+/** The settings the main process keeps (size, login, updates); null until they load. */
+export function useAppSettings(): { settings: AppSettings | null; error: string | null; change: (change: AppSettingsChange) => Promise<void> } {
+	const [settings, setSettings] = useState<AppSettings | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	useEffect(() => {
+		let live = true;
+		void getBridge()
+			.getAppSettings()
+			.then((loaded) => live && setSettings(loaded), () => {});
+		return () => {
+			live = false;
+		};
+	}, []);
+	const change = useCallback(async (next: AppSettingsChange) => {
+		setError(null);
+		try {
+			setSettings(await getBridge().updateAppSettings(next));
+		} catch {
+			setError("Could not save this choice.");
+		}
+	}, []);
+	return { settings, error, change };
+}
 
 /** Follows the daemon list from the main process. Mount once per window, around everything that reads it. */
 export function DaemonsProvider({ children }: { children: ReactNode }) {

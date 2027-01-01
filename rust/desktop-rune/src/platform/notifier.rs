@@ -343,7 +343,7 @@ fn act(app: &mut App, acts: Vec<Act>) {
             }
             Act::Show(notice) => {
                 app.platform.notifier.up.insert(notice.chat.clone());
-                desktop::post(&notice);
+                desktop::post(&notice, app.platform.notifications.sound);
             }
             Act::LookIn { ms, chat, ticket } => app.after(ms, move |app, _| look(app, chat, ticket)),
         }
@@ -404,11 +404,11 @@ pub mod desktop {
         });
     }
 
-    pub fn post(n: &Notice) {
+    pub fn post(n: &Notice, sound: bool) {
         if rune::is_headless() {
             return;
         }
-        let note = Notification::new(&n.chat, &n.title).body(&n.body).sound(!n.silent);
+        let note = Notification::new(&n.chat, &n.title).body(&n.body).sound(sound && !n.silent);
         rune_notify::post(&note.info("chat", &n.chat).info("project", &n.open.0).info("open", &n.open.1));
     }
 
