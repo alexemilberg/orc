@@ -2,7 +2,9 @@
 //!
 //! - A session works in `<data>/worktrees/<project id>/<session id>` on a new
 //!   branch `orchestrator/<session id>` (`-2`, `-3`, ... if that name is
-//!   taken), started from the repository's default branch.
+//!   taken), started from the branch the project's settings name, else from
+//!   the repository's default branch. The user can set another first segment
+//!   ([`crate::preferences`]).
 //! - The default branch is the one the remote advertises: the cached
 //!   `origin/HEAD`, else asking `origin` for its HEAD; it is fetched first, so
 //!   the session starts from the latest commit. A repository without a remote
@@ -23,7 +25,8 @@ use std::time::Duration;
 
 use crate::git;
 
-/// The first segment of every session branch (Go: `domain.SessionBranchPrefix`).
+/// The first segment of session branches unless the user sets another (Go:
+/// `domain.SessionBranchPrefix`).
 pub const BRANCH_PREFIX: &str = "orchestrator";
 
 /// Local git work (checking out a large repository can take a while).
@@ -105,18 +108,21 @@ impl Worktrees {
             .clone()
     }
 
-    /// A new worktree and branch for a session.
+    /// A new worktree and branch `<prefix>/<session id>` for a session, from
+    /// `base_branch` (empty: the repository's default).
     pub async fn create(
         &self,
         repo: &Path,
         project_id: &str,
         session_id: &str,
+        prefix: &str,
+        base_branch: &str,
     ) -> Result<Worktree, String> {
         let lock = self.lock_for(repo);
         let _guard = lock.lock().await;
 
-        let base = resolve_base(repo).await?;
-        let wanted = format!("{BRANCH_PREFIX}/{session_id}");
+        let base = resolve_base(repo, base_branch).await?;
+        let wanted = format!("{prefix}/{session_id}");
         git::run(
             repo,
             &["check-ref-format", "--branch", &wanted],
@@ -267,8 +273,23 @@ async fn branch_exists(repo: &Path, branch: &str) -> bool {
     .is_ok()
 }
 
-/// The commit a new session branch starts from (see the module docs).
-pub async fn resolve_base(repo: &Path) -> Result<Base, String> {
+/// The commit a new session branch starts from (see the module docs). A
+/// `branch` the user named is `origin`'s where it has one, else the local one.
+pub async fn resolve_base(repo: &Path, branch: &str) -> Result<Base, String> {
+    if !branch.is_empty() {
+        if git::run(repo, &["remote", "get-url", "origin"], LOCAL_TIMEOUT)
+            .await
+            .is_ok()
+            && let Some(base) = fetched(repo, branch).await
+        {
+            return Ok(base);
+        }
+        let reference = format!("refs/heads/{branch}");
+        return match rev_parse(repo, &reference).await {
+            Ok(sha) => Ok(Base { reference, sha }),
+            Err(_) => Err(format!("The repository has no branch {branch}.")),
+        };
+    }
     let mut remote_branch = git::run(
         repo,
         &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
@@ -298,21 +319,10 @@ pub async fn resolve_base(repo: &Path) -> Result<Base, String> {
             })
         });
     }
-    if let Some(branch) = remote_branch {
-        let reference = format!("refs/remotes/origin/{branch}");
-        let refspec = format!("+refs/heads/{branch}:{reference}");
-        if let Err(err) = git::run(
-            repo,
-            &["fetch", "--no-tags", "origin", &refspec],
-            NETWORK_TIMEOUT,
-        )
-        .await
-        {
-            tracing::warn!(repo = %repo.display(), error = %err, "could not fetch the default branch; using the last fetched commit");
-        }
-        if let Ok(sha) = rev_parse(repo, &reference).await {
-            return Ok(Base { reference, sha });
-        }
+    if let Some(branch) = remote_branch
+        && let Some(base) = fetched(repo, &branch).await
+    {
+        return Ok(base);
     }
     // No remote default: start from what the project has checked out.
     let reference = match git::run(
@@ -329,6 +339,24 @@ pub async fn resolve_base(repo: &Path) -> Result<Base, String> {
         .await
         .map_err(|e| format!("The repository has no commit to start from: {e}"))?;
     Ok(Base { reference, sha })
+}
+
+/// `origin`'s branch at its latest commit, or at the last one fetched when
+/// the remote cannot be reached. `None` when it was never seen.
+async fn fetched(repo: &Path, branch: &str) -> Option<Base> {
+    let reference = format!("refs/remotes/origin/{branch}");
+    let refspec = format!("+refs/heads/{branch}:{reference}");
+    if let Err(err) = git::run(
+        repo,
+        &["fetch", "--no-tags", "origin", &refspec],
+        NETWORK_TIMEOUT,
+    )
+    .await
+    {
+        tracing::warn!(repo = %repo.display(), branch, error = %err, "could not fetch the base branch; using the last fetched commit");
+    }
+    let sha = rev_parse(repo, &reference).await.ok()?;
+    Some(Base { reference, sha })
 }
 
 async fn rev_parse(repo: &Path, reference: &str) -> Result<String, String> {
@@ -396,7 +424,10 @@ mod tests {
     async fn a_repository_without_a_remote_starts_from_its_current_branch() {
         let (_tmp, repo, wt) = setup();
         let head = git(&repo, &["rev-parse", "HEAD"]);
-        let w = wt.create(&repo, "app", "app-1").await.unwrap();
+        let w = wt
+            .create(&repo, "app", "app-1", BRANCH_PREFIX, "")
+            .await
+            .unwrap();
         assert_eq!(w.branch, "orchestrator/app-1");
         assert_eq!(w.base_ref, "refs/heads/trunk");
         assert_eq!(w.base_sha, head);
@@ -459,7 +490,10 @@ mod tests {
         git(&pusher, &["push", "-q", "origin", "trunk"]);
 
         let wt = Worktrees::new(tmp.path().join("worktrees"));
-        let w = wt.create(&local, "local", "local-1").await.unwrap();
+        let w = wt
+            .create(&local, "local", "local-1", BRANCH_PREFIX, "")
+            .await
+            .unwrap();
         assert_eq!(
             w.base_ref, "refs/remotes/origin/trunk",
             "the remote default, not the checked-out branch"
@@ -479,7 +513,7 @@ mod tests {
             &["remote", "add", "origin", upstream.to_str().unwrap()],
         );
         let upstream_head = git(&upstream, &["rev-parse", "HEAD"]);
-        let base = resolve_base(&local).await.unwrap();
+        let base = resolve_base(&local, "").await.unwrap();
         assert_eq!(base.reference, "refs/remotes/origin/trunk");
         assert_eq!(base.sha, upstream_head);
     }
@@ -488,14 +522,20 @@ mod tests {
     async fn taken_branch_names_get_a_suffix() {
         let (_tmp, repo, wt) = setup();
         git(&repo, &["branch", "orchestrator/app-1"]);
-        let w = wt.create(&repo, "app", "app-1").await.unwrap();
+        let w = wt
+            .create(&repo, "app", "app-1", BRANCH_PREFIX, "")
+            .await
+            .unwrap();
         assert_eq!(w.branch, "orchestrator/app-1-2");
     }
 
     #[tokio::test]
     async fn removing_a_clean_worktree_deletes_it_and_its_unchanged_branch() {
         let (_tmp, repo, wt) = setup();
-        let w = wt.create(&repo, "app", "app-1").await.unwrap();
+        let w = wt
+            .create(&repo, "app", "app-1", BRANCH_PREFIX, "")
+            .await
+            .unwrap();
         let removal = wt
             .remove(&repo, &w.path, &w.branch, &w.base_sha)
             .await
@@ -514,7 +554,10 @@ mod tests {
     #[tokio::test]
     async fn a_branch_with_commits_is_kept() {
         let (_tmp, repo, wt) = setup();
-        let w = wt.create(&repo, "app", "app-1").await.unwrap();
+        let w = wt
+            .create(&repo, "app", "app-1", BRANCH_PREFIX, "")
+            .await
+            .unwrap();
         commit(&w.path, "work.txt");
         let removal = wt
             .remove(&repo, &w.path, &w.branch, &w.base_sha)
@@ -536,7 +579,10 @@ mod tests {
     #[tokio::test]
     async fn a_worktree_with_uncommitted_changes_is_kept() {
         let (_tmp, repo, wt) = setup();
-        let w = wt.create(&repo, "app", "app-1").await.unwrap();
+        let w = wt
+            .create(&repo, "app", "app-1", BRANCH_PREFIX, "")
+            .await
+            .unwrap();
         std::fs::write(w.path.join("draft.txt"), "unsaved").unwrap();
         let removal = wt
             .remove(&repo, &w.path, &w.branch, &w.base_sha)
@@ -565,7 +611,10 @@ mod tests {
             ],
         );
         git(&repo, &["commit", "-q", "-m", "lib"]);
-        let w = wt.create(&repo, "app", "app-1").await.unwrap();
+        let w = wt
+            .create(&repo, "app", "app-1", BRANCH_PREFIX, "")
+            .await
+            .unwrap();
         git(
             &w.path,
             &[file[0], file[1], "submodule", "update", "-q", "--init"],
@@ -605,7 +654,10 @@ mod tests {
     #[tokio::test]
     async fn a_deleted_folder_is_checked_out_again_or_cleaned_up() {
         let (_tmp, repo, wt) = setup();
-        let w = wt.create(&repo, "app", "app-1").await.unwrap();
+        let w = wt
+            .create(&repo, "app", "app-1", BRANCH_PREFIX, "")
+            .await
+            .unwrap();
         std::fs::remove_dir_all(&w.path).unwrap();
         wt.ensure(&repo, &w.path, &w.branch).await.unwrap();
         assert!(w.path.join("README.md").is_file());
@@ -643,8 +695,8 @@ mod tests {
         let (_tmp, repo, wt) = setup();
         let wt = Arc::new(wt);
         let (a, b) = tokio::join!(
-            wt.create(&repo, "app", "app-1"),
-            wt.create(&repo, "app", "app-2")
+            wt.create(&repo, "app", "app-1", BRANCH_PREFIX, ""),
+            wt.create(&repo, "app", "app-2", BRANCH_PREFIX, "")
         );
         let (a, b) = (a.unwrap(), b.unwrap());
         assert_ne!(a.path, b.path);

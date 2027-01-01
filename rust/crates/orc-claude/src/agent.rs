@@ -400,7 +400,16 @@ impl Session {
             ))
         })?;
         let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
-        self.state().claude = Some((generation, claude.clone()));
+        let ended = {
+            let mut state = self.state();
+            state.claude = Some((generation, claude.clone()));
+            // One it replaces took its background work with it.
+            state.background.exited();
+            state.background.news()
+        };
+        if let Some(tasks) = ended {
+            self.conn.update(&self.id, background_update(tasks));
+        }
         tokio::spawn(self.clone().pump(generation, claude.clone(), events));
 
         let init = match claude
@@ -708,18 +717,22 @@ impl Session {
                     }
                 }
                 Event::Exited { stderr } => {
-                    let turn = {
+                    let (turn, ended) = {
                         let mut state = self.state();
                         for update in state.converter.agents_gone() {
                             self.conn.update(&self.id, update);
                         }
                         if state.claude.as_ref().is_some_and(|(g, _)| *g == generation) {
                             state.claude = None;
-                            state.turn.take()
+                            state.background.exited();
+                            (state.turn.take(), state.background.news())
                         } else {
-                            None
+                            (None, None)
                         }
                     };
+                    if let Some(tasks) = ended {
+                        self.conn.update(&self.id, background_update(tasks));
+                    }
                     if let Some(turn) = turn {
                         let answer = if turn.cancelled {
                             Ok(json!({ "stopReason": "cancelled" }))
@@ -840,6 +853,7 @@ impl Session {
             for (command, text) in std::mem::take(&mut state.converter.launches) {
                 state.background.note_launch(command.as_deref(), &text);
             }
+            updates.extend(state.background.news().map(background_update));
             if std::mem::take(&mut state.converter.entered_plan_mode)
                 && let Some(settings) = state.settings.as_mut()
                 && settings.mode != "plan"
@@ -1425,6 +1439,12 @@ impl Session {
 /// A compaction step, as `session_info_update` metadata (`orc/compaction`).
 fn compaction_update(status: Value) -> Value {
     json!({ "sessionUpdate": "session_info_update", "_meta": { "orc/compaction": status } })
+}
+
+/// What runs in the background now, as `session_info_update` metadata
+/// (`orc/background`): all of it, whenever it changes.
+fn background_update(tasks: Value) -> Value {
+    json!({ "sessionUpdate": "session_info_update", "_meta": { "orc/background": tasks } })
 }
 
 /// How a turn ends, given its `result` message: the `session/prompt`

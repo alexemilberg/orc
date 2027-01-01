@@ -49,6 +49,14 @@ export function UpdateControl() {
 					</Button>
 				</Hint>
 			);
+		case "available":
+			return (
+				<Hint label={`orc ${state.version} is out`}>
+					<Button variant="accent" size="xs" onClick={() => void getBridge().downloadUpdate()}>
+						Download update
+					</Button>
+				</Hint>
+			);
 		case "downloading":
 			return (
 				<span role="status" title={`Downloading orc ${state.version}`} className="shrink-0 tabular-nums">

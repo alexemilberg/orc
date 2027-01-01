@@ -1,20 +1,16 @@
-//! The settings pages that only show choices: closing, appearance, new chats, notifications and "Open in".
+//! The settings pages General, Notifications, Shortcuts and "Open in".
 
 use std::rc::Rc;
 
-use rune::{El, Icon};
-use serde::{Deserialize, Serialize};
+use rune::{El, el};
 
-use super::appearance::{MODES, swatch};
-use super::controls::{Choice, Select, Switch, group, hint, setting};
-use super::palettes::THEMES;
-use super::themes::{self, Mode};
+use super::controls::{Choice, Select, Switch, error_line, group, hint, setting};
+use super::defaults::SendKey;
+use super::update;
 use crate::app::App;
-use crate::icons;
-use crate::inspector;
-use crate::platform::{self, CloseAction, Notifications, OpenTarget};
-use crate::prefs::Prefs;
-use crate::ui::{Ui, glyph};
+use crate::platform::{self, CloseAction, Notifications, OpenTarget, Update};
+use crate::theme::CONTROL;
+use crate::ui::{Ui, label};
 
 const CLOSE: [(CloseAction, &str, &str, &str); 3] = [
     (CloseAction::Tray, "tray", "Keep running in the tray", "Chats and schedules carry on. Open or quit orc from its tray icon."),
@@ -41,105 +37,47 @@ pub fn general(app: &App, ui: &mut Ui, narrow: bool) -> Vec<El> {
             platform::set_close_action(app, c.0);
         }
     });
-    vec![group(&t, None, vec![setting(&t, narrow, "When I close the window", Some(hint(about, t.muted)), pick)])]
-}
-
-pub fn appearance(app: &App, ui: &mut Ui, narrow: bool) -> Vec<El> {
-    let t = ui.t.clone();
-    let (mode, style) = themes::choice(&app.prefs);
-    let (ink, dark, line) = (t.text, t.dark, t.border);
-    let mode = Select {
-        key: "theme-mode",
-        label: "Mode",
-        value: Some(mode.id()),
-        placeholder: "None",
-        disabled: false,
-        choices: MODES.iter().map(|&(m, name, icon)| Choice::new(m.id(), name).icon(move || glyph(icon, 14.0, ink))).collect(),
-    };
-    let mode = mode.show(app, ui, |app, id, _| themes::set_mode(app, Mode::from_id(id).unwrap_or_default()));
-    let style = Select {
-        key: "theme-style",
-        label: "Theme",
-        value: Some(style.id),
-        placeholder: "None",
-        disabled: false,
-        choices: THEMES.iter().map(|d| Choice::new(d.id, d.label).icon(move || swatch(d, dark, line))).collect(),
-    };
-    let style = style.show(app, ui, |app, id, _| themes::set_style(app, id));
-    vec![
-        group(&t, None, vec![setting(&t, narrow, "Mode", None, mode), setting(&t, narrow, "Theme", None, style)]),
-        inspector::code_view_settings(app, ui),
-    ]
-}
-
-/// How a new chat starts (`lib/chat-defaults.ts`); the new-chat composer applies it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ChatDefaults {
-    pub approval_mode: String,
-    pub plan_mode: bool,
-}
-
-impl Default for ChatDefaults {
-    fn default() -> Self {
-        Self { approval_mode: "default".into(), plan_mode: false }
+    let mut first = vec![setting(&t, narrow, "When I close the window", Some(hint(about, t.muted)), pick)];
+    let (at_login, refused) = platform::starts_at_login(app);
+    if let Some(on) = at_login {
+        let about = hint("Schedules on this computer run only while orc does.", t.muted);
+        let name = "Start orc when I sign in";
+        let switch = Switch { key: "start-at-login", label: name, on, disabled: false, help: None }.show(&t, |app, on, _| platform::set_starts_at_login(app, on));
+        first.push(setting(&t, narrow, name, Some(about), switch));
     }
-}
+    let mut out = vec![group(&t, None, first)];
+    out.extend(refused.map(|e| error_line(&t, e)));
 
-const CHAT_DEFAULTS: &str = "orc.chat-defaults";
-
-pub const APPROVALS: [(&str, &str, &Icon); 4] = [
-    ("default", "Ask for approval", &icons::HAND),
-    ("accept-edits", "Accept edits", &icons::PENCIL_LINE),
-    ("auto", "Auto", &icons::SHIELD_CHECK),
-    ("bypass-permissions", "Bypass permissions", &icons::SHIELD_ALERT),
-];
-
-pub fn chat_defaults(prefs: &Prefs) -> ChatDefaults {
-    let mut d: ChatDefaults = prefs.get(CHAT_DEFAULTS).unwrap_or_default();
-    if !APPROVALS.iter().any(|a| a.0 == d.approval_mode) {
-        d.approval_mode = ChatDefaults::default().approval_mode;
+    let now = platform::update(app);
+    let line = hint(update::summary(&now), t.muted).role("status");
+    let version = format!("orc {}", platform::app_version());
+    let mut updates = vec![setting(&t, narrow, &version, Some(line), update::action(app, &t).unwrap_or_else(el))];
+    if now != Update::Unsupported {
+        let on = platform::auto_update(app);
+        let name = "Download updates automatically";
+        let switch = Switch { key: "auto-update", label: name, on, disabled: false, help: None }.show(&t, |app, on, _| platform::set_auto_update(app, on));
+        updates.push(setting(&t, narrow, name, (!on).then(|| hint("orc still tells you when there is a new version.", t.muted)), switch));
     }
-    d
+    out.push(group(&t, Some("Updates"), updates));
+    out
 }
 
-pub fn chats(app: &App, ui: &mut Ui, narrow: bool) -> Vec<El> {
+/// A list to look them up in.
+pub fn shortcuts(app: &App, ui: &mut Ui, narrow: bool) -> Vec<El> {
     let t = ui.t.clone();
-    let now = chat_defaults(&app.prefs);
-    let bypass = now.approval_mode == "bypass-permissions";
-    let about = if bypass {
-        hint("Every new chat edits files and runs commands without asking first.", t.needs_you)
-    } else {
-        hint("What a new chat starts with. Where its agent doesn't offer it, the chat starts by asking for approval.", t.muted)
-    };
-    let pick = Select {
-        key: "default-permissions",
-        label: "Permissions",
-        value: Some(&now.approval_mode),
-        placeholder: "None",
-        disabled: false,
-        choices: APPROVALS
-            .iter()
-            .map(|&(id, name, icon)| {
-                let ink = if id == "bypass-permissions" { t.needs_you } else { t.text };
-                Choice::new(id, name).icon(move || glyph(icon, 14.0, ink))
-            })
-            .collect(),
-    };
-    let pick = pick.show(app, ui, |app, id, _| {
-        let next = ChatDefaults { approval_mode: id.to_owned(), ..chat_defaults(&app.prefs) };
-        app.prefs.set(CHAT_DEFAULTS, next);
-    });
-    let plan = Switch { key: "default-plan", label: "Start new chats in plan mode", on: now.plan_mode, disabled: false, help: None }.show(&t, |app, on, _| {
-        let next = ChatDefaults { plan_mode: on, ..chat_defaults(&app.prefs) };
-        app.prefs.set(CHAT_DEFAULTS, next);
-    });
-    let plan_about = hint("The agent plans before it changes anything. Where its agent has no plan mode, the chat starts without it.", t.muted);
-    vec![group(
-        &t,
-        Some("Default conversation mode"),
-        vec![setting(&t, narrow, "Permissions", Some(about), pick), setting(&t, narrow, "Start in plan mode", Some(plan_about), plan)],
-    )]
+    let send = SendKey::of(&app.prefs);
+    let rows = |rows: &[(&str, &str)]| rows.iter().map(|(name, keys)| setting(&t, narrow, name, None, label(*keys, CONTROL, t.muted))).collect();
+    let anywhere = rows(&[
+        ("Find a chat or run an action", "Ctrl+K"),
+        ("New chat", "Ctrl+N"),
+        ("Settings", "Ctrl+,"),
+        ("Show or hide the sidebar", "Ctrl+B"),
+        ("Show or hide a chat's details", "Ctrl+Shift+B"),
+        ("Make everything larger or smaller", "Ctrl++ and Ctrl+−"),
+        ("Back to the normal size", "Ctrl+0"),
+    ]);
+    let writing = rows(&[("Send a message", send.label()), ("Start a new line", send.new_line()), ("Save the file being edited", "Ctrl+S")]);
+    vec![group(&t, Some("Anywhere"), anywhere), group(&t, Some("Writing"), writing)]
 }
 
 pub fn notifications(app: &App, ui: &mut Ui, narrow: bool) -> Vec<El> {
@@ -149,12 +87,16 @@ pub fn notifications(app: &App, ui: &mut Ui, narrow: bool) -> Vec<El> {
         .show(&t, |app, on, _| platform::set_notifications(app, Notifications { needs_input: on, ..platform::notifications(app) }));
     let finished = Switch { key: "notify-finished", label: "Notify when a chat finishes", on: now.finished, disabled: false, help: None }
         .show(&t, |app, on, _| platform::set_notifications(app, Notifications { finished: on, ..platform::notifications(app) }));
+    let silent = !(now.needs_input || now.finished);
+    let sound = Switch { key: "notify-sound", label: "Play a sound with notifications", on: now.sound, disabled: silent, help: None }
+        .show(&t, |app, on, _| platform::set_notifications(app, Notifications { sound: on, ..platform::notifications(app) }));
     vec![group(
         &t,
         Some("When orc is not focused"),
         vec![
             setting(&t, narrow, "Needs you", Some(hint("A chat asks for approval or has a question.", t.muted)), needs),
             setting(&t, narrow, "Finished", Some(hint("A chat finishes its work, or fails.", t.muted)), finished),
+            setting(&t, narrow, "Play a sound", None, sound),
         ],
     )]
 }
@@ -174,7 +116,7 @@ pub fn open_in(app: &App, ui: &mut Ui, narrow: bool) -> Vec<El> {
     };
     let apps = choices(ui, |_| true);
     let terminals = choices(ui, |o| o.runs_editors);
-    let app_pick = Select { key: "open-in-default", label: "Default app", value: now.preferred.as_deref(), placeholder: "None found", disabled: false, choices: apps }
+    let app_pick = Select { key: "open-in-default", label: "Default app", value: platform::main_target(&now).map(|o| o.id.as_str()), placeholder: "None found", disabled: false, choices: apps }
         .show(app, ui, |app, id, _| platform::set_open_in_default(app, id));
     let terminal_pick = Select { key: "open-in-terminal", label: "Terminal", value: now.terminal.as_deref(), placeholder: "None found", disabled: false, choices: terminals }
         .show(app, ui, |app, id, _| platform::set_open_in_terminal(app, id));
@@ -204,18 +146,6 @@ fn list_names(names: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn chat_defaults_ignore_what_they_do_not_know() {
-        let mut p = Prefs::memory();
-        assert_eq!(chat_defaults(&p), ChatDefaults::default());
-        p.set(CHAT_DEFAULTS, serde_json::json!({ "approvalMode": "auto", "planMode": true }));
-        assert_eq!(chat_defaults(&p), ChatDefaults { approval_mode: "auto".into(), plan_mode: true });
-        p.set(CHAT_DEFAULTS, serde_json::json!({ "approvalMode": "yolo", "planMode": true }));
-        assert_eq!(chat_defaults(&p), ChatDefaults { approval_mode: "default".into(), plan_mode: true });
-        p.set(CHAT_DEFAULTS, "auto");
-        assert_eq!(chat_defaults(&p), ChatDefaults::default());
-    }
 
     #[test]
     fn names_read_as_a_sentence() {

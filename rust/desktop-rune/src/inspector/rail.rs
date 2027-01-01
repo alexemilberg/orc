@@ -10,7 +10,7 @@ use crate::ui::{self, Ui, glyph, hairline, label};
 use crate::ui::Scrolls as _;
 
 use super::rail_prefs::{Rail, Section, View};
-use super::{activity, changes, edge, files, has_rail, overview, pulls, rail_of, set_rail, toggle_rail};
+use super::{activity, box_tabs, changes, edge, files, has_rail, overview, pulls, rail_of, set_rail, toggle_rail};
 
 /// What a chat's rail has read, and what the user did in it for this run of the app.
 #[derive(Default)]
@@ -48,12 +48,12 @@ pub fn shown_view(app: &App, chat: &str) -> Option<View> {
 pub fn refresh_shown(app: &mut App) {
     for chat in app.shown_chats() {
         match shown_view(app, &chat) {
-            Some(View::Changes) => {
-                changes::load(app, &chat);
-                pulls::refresh(app, &chat);
-            }
+            Some(View::Changes) => changes::load(app, &chat),
             Some(View::Files) => files::load(app, &chat),
             _ => {}
+        }
+        if shown_view(app, &chat) == Some(View::Changes) || box_tabs::shows_pulls(app, &chat) {
+            pulls::refresh(app, &chat);
         }
     }
 }

@@ -108,7 +108,7 @@ pub fn view(app: &App, t: &Theme, narrow: bool) -> Vec<El> {
         out.push(group(t, Some("Servers"), view.servers.iter().map(|server| server_row(app, t, narrow, server, busy)).collect()));
     }
     if let Some((message, detail)) = &s.error {
-        out.push(col().px(16.0).mt(-12.0).child(problem(t, message, detail.as_deref())));
+        out.push(col().px(16.0).mt(-16.0).child(problem(t, message, detail.as_deref())));
     }
     out.push(form(app, t));
     out

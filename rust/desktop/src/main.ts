@@ -25,6 +25,7 @@ import path from "node:path";
 import { APP_ID, DEV_APP_ID } from "./shared/app-id";
 import { IPC, type ChangeEvent, type CloneEvent, type ConnectionChange, type ConnectionResult, type ConnectionsView, type SessionView } from "./shared/bridge";
 import { LOCAL_DAEMON, splitQualified, validDaemonId } from "./shared/daemon-ids";
+import { parseAppSettings, type AppSettings, type AppSettingsFile } from "./shared/app-settings";
 import { parseNotificationSettings, type ChatToOpen, type NotificationSettings } from "./shared/notifications";
 import { validateOpenInRequest, validateTargetId, type OpenInResult } from "./shared/open-in";
 import { ChatNotifier, type ChatNotice } from "./main/chat-notifier";
@@ -213,7 +214,7 @@ function dismissNotification(sessionId: string): void {
 function showNotification({ chat, open = chat, title, body, silent }: ChatNotice): void {
 	dismissNotification(chat.sessionId);
 	if (!Notification.isSupported()) return;
-	const notification = new Notification({ title, body, silent, icon: process.platform === "linux" ? windowIconPath() : undefined });
+	const notification = new Notification({ title, body, silent: silent || !notificationSettings.sound, icon: process.platform === "linux" ? windowIconPath() : undefined });
 	notifications.set(chat.sessionId, notification);
 	notification.on("click", () => {
 		notifier.seen(chat.sessionId);
@@ -343,11 +344,77 @@ function applyConnections(): Promise<void> {
 	return daemons.sync(plan.daemons.map(daemonSpec));
 }
 
+/** Under userData, which is pinned under ~/.orc. */
+function appSettingsFile(): string {
+	return path.join(app.getPath("userData"), "app-settings.json");
+}
+
+let appSettings: AppSettingsFile = readAppSettings();
+
+function readAppSettings(): AppSettingsFile {
+	try {
+		return parseAppSettings(JSON.parse(readFileSync(appSettingsFile(), "utf8")));
+	} catch {
+		return parseAppSettings(null);
+	}
+}
+
+/**
+ * Registered with the system, not in a file of ours: it is the system that
+ * starts orc. Not for a development run, which would register bare Electron.
+ */
+const LOGIN_ARGS = ["--login"];
+const canStartAtLogin = app.isPackaged && (process.platform === "win32" || process.platform === "darwin");
+
+function loginItem(openAtLogin: boolean): Electron.Settings {
+	return process.platform === "win32" ? { openAtLogin, args: LOGIN_ARGS } : { openAtLogin };
+}
+
+/** Whether the system started the app as the user signed in, rather than the user. */
+function startedAtLogin(): boolean {
+	return process.platform === "darwin" ? app.getLoginItemSettings().wasOpenedAtLogin : process.argv.includes(LOGIN_ARGS[0]!);
+}
+
+function applyZoom(win: BrowserWindow): void {
+	if (appSettings.zoom && !win.isDestroyed()) win.webContents.setZoomFactor(appSettings.zoom / 100);
+}
+
+function appSettingsView(win: BrowserWindow): AppSettings {
+	return {
+		// Ctrl+plus and Ctrl+minus change it too: show what the window has.
+		zoom: Math.round(win.webContents.getZoomFactor() * 100),
+		autoUpdate: appSettings.autoUpdate,
+		startAtLogin: canStartAtLogin ? app.getLoginItemSettings({ args: LOGIN_ARGS }).openAtLogin : null,
+	};
+}
+
+ipcMain.handle(IPC.appSettingsGet, (event) => appSettingsView(senderWindow(event)));
+
+// One change after another, each on top of the last: two windows can have Settings open.
+let savingAppSettings: Promise<unknown> = Promise.resolve();
+
+ipcMain.handle(IPC.appSettingsUpdate, (event, raw: unknown): Promise<AppSettings> => {
+	const win = senderWindow(event);
+	const saved = savingAppSettings.then(async () => {
+		const change = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+		const next = parseAppSettings(change, appSettings);
+		await writeFile(appSettingsFile(), `${JSON.stringify(next, null, 2)}\n`);
+		appSettings = next;
+		if (change.zoom !== undefined) appWindows.forEach(applyZoom);
+		if (change.autoUpdate !== undefined) updater.setAutoDownload(next.autoUpdate);
+		if (canStartAtLogin && typeof change.startAtLogin === "boolean") app.setLoginItemSettings(loginItem(change.startAtLogin));
+		return appSettingsView(win);
+	});
+	savingAppSettings = saved.catch(() => {});
+	return saved;
+});
+
 // Updates from this repository's orc-v* releases. ORC_RELEASE_REPO is baked in
 // at build time (vite.main.config.ts); without it the updater stays off.
 const updater = new AppUpdater({
 	repo: process.env.ORC_RELEASE_REPO ?? "",
 	root: stateRoot(os.homedir()),
+	autoDownload: appSettings.autoUpdate,
 	onState: (state) => {
 		broadcast(IPC.updateState, state);
 		refreshTray();
@@ -487,6 +554,11 @@ ipcMain.handle(IPC.updateGetState, (event) => {
 ipcMain.handle(IPC.updateCheck, async (event) => {
 	senderWindow(event);
 	await updater.check();
+});
+
+ipcMain.handle(IPC.updateDownload, async (event) => {
+	senderWindow(event);
+	await updater.download();
 });
 
 ipcMain.handle(IPC.updateInstall, (event) => {
@@ -824,9 +896,12 @@ function createAppWindow(options: { bounds: { x?: number; y?: number; width: num
 			contextIsolation: true,
 			sandbox: true,
 			nodeIntegration: false,
+			...(appSettings.zoom ? { zoomFactor: appSettings.zoom / 100 } : {}),
 		},
 	});
 	appWindows.add(win);
+	// Over the size Chromium remembers for the page.
+	win.webContents.on("did-finish-load", () => applyZoom(win));
 
 	const publishState = () => {
 		if (!win.isDestroyed()) win.webContents.send(IPC.windowState, windowState(win));
@@ -1155,7 +1230,8 @@ app.whenReady().then(() => {
 	}
 	createTray();
 	void applyConnections();
-	createMainWindow();
+	// Started with the computer, orc waits in the tray if that is where closing leaves it.
+	if (!(tray && canStartAtLogin && startedAtLogin() && closeAction(windowFile, process.platform) === "tray")) createMainWindow();
 	updater.start();
 	app.on("activate", () => {
 		if (!BrowserWindow.getAllWindows().some((win) => win.isVisible())) showMainWindow();

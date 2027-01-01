@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PermissionModeChoice } from "../../shared/bridge";
-import { BUILT_IN_DEFAULTS, CHAT_DEFAULTS_KEY, defaultSettingsFor, defaultSkipped, newChatSettings, parseChatDefaults, readChatDefaults, setChatDefaults } from "./chat-defaults";
+import type { ChatModel, PermissionModeChoice } from "../../shared/bridge";
+import { BUILT_IN_DEFAULTS, CHAT_DEFAULTS_KEY, defaultSettingsFor, defaultSkipped, firstHarness, firstPlainHarness, isBuiltIn, newChatSettings, parseChatDefaults, readChatDefaults, setChatDefaults, withAgentDefaults } from "./chat-defaults";
 import { FALLBACK_PERMISSION_MODES } from "./composer-settings";
 
 const GROK: PermissionModeChoice[] = [
@@ -8,6 +8,53 @@ const GROK: PermissionModeChoice[] = [
 	{ approvalMode: "auto", planMode: false, name: "Auto" },
 	{ approvalMode: "bypass-permissions", planMode: false, name: "Bypass" },
 ];
+
+const MODELS: ChatModel[] = [
+	{ id: "big", displayName: "Big", default: true, efforts: ["low", "high"], defaultEffort: "low" },
+	{ id: "small", displayName: "Small", default: false, efforts: ["low"] },
+];
+
+describe("the default agent", () => {
+	it("is the project's, else the chosen one, else Claude Code", () => {
+		const codex = { ...BUILT_IN_DEFAULTS, harness: "codex" };
+		expect(firstHarness(BUILT_IN_DEFAULTS)).toBe("claude-code");
+		expect(firstHarness(codex)).toBe("codex");
+		expect(firstHarness(codex, "opencode")).toBe("opencode");
+		expect(firstHarness(codex, "from-a-newer-orc")).toBe("codex");
+	});
+
+	it("runs plain chats only where it can", () => {
+		expect(firstPlainHarness({ ...BUILT_IN_DEFAULTS, harness: "codex" })).toBe("codex");
+		expect(firstPlainHarness({ ...BUILT_IN_DEFAULTS, harness: "cursor" })).toBe("claude-code");
+	});
+
+	it("is stored with each agent's model and effort, without what is malformed", () => {
+		const stored = { approvalMode: "auto", planMode: false, harness: "codex", agents: { codex: { model: "small", effort: 3 }, nobody: { model: "x" }, grok: {} } };
+		expect(parseChatDefaults(JSON.stringify(stored))).toEqual({ approvalMode: "auto", planMode: false, harness: "codex", agents: { codex: { model: "small" } } });
+		expect(parseChatDefaults(JSON.stringify({ harness: "nobody", agents: 1 }))).toEqual(BUILT_IN_DEFAULTS);
+	});
+});
+
+describe("withAgentDefaults", () => {
+	const defaults = { ...BUILT_IN_DEFAULTS, agents: { codex: { model: "big", effort: "high" } } };
+
+	it("applies the agent's own, once its models are known", () => {
+		expect(withAgentDefaults(defaults, "codex", {}, MODELS)).toEqual({ model: "big", reasoningEffort: "high" });
+		expect(withAgentDefaults(defaults, "codex", {}, null)).toEqual({});
+		expect(withAgentDefaults(defaults, "claude-code", {}, MODELS)).toEqual({});
+		expect(isBuiltIn(defaults, "codex")).toBe(false);
+		expect(isBuiltIn(defaults, "claude-code")).toBe(true);
+	});
+
+	it("puts picks over them, and leaves out an effort the picked model lacks", () => {
+		expect(withAgentDefaults(defaults, "codex", { model: "small" }, MODELS)).toEqual({ model: "small" });
+		expect(withAgentDefaults(defaults, "codex", { reasoningEffort: "default" }, MODELS)).toEqual({ model: "big", reasoningEffort: "default" });
+	});
+
+	it("drops a model the agent no longer offers", () => {
+		expect(withAgentDefaults({ ...BUILT_IN_DEFAULTS, agents: { codex: { model: "gone", effort: "low" } } }, "codex", {}, MODELS)).toEqual({ reasoningEffort: "low" });
+	});
+});
 
 describe("parseChatDefaults", () => {
 	it("asks for approval, out of plan mode, when nothing is stored", () => {
@@ -134,27 +181,34 @@ describe("defaultSkipped", () => {
 
 describe("defaultSettingsFor", () => {
 	const SET = { approvalMode: "accept-edits", planMode: true } as const;
+	const CATALOG = { models: MODELS, permissionModes: FALLBACK_PERMISSION_MODES };
+
+	it("waits for the models when only a model is set", async () => {
+		const defaults = { ...BUILT_IN_DEFAULTS, agents: { codex: { model: "small" } } };
+		expect(await defaultSettingsFor(defaults, "codex", async () => CATALOG)).toEqual({ model: "small" });
+		expect(await defaultSettingsFor(defaults, "claude-code", () => Promise.reject(new Error("not read")))).toEqual({});
+	});
 
 	it("does not read the agent's modes with no default set", async () => {
-		const read = vi.fn(async () => FALLBACK_PERMISSION_MODES);
-		expect(await defaultSettingsFor(BUILT_IN_DEFAULTS, read)).toEqual({});
+		const read = vi.fn(async () => CATALOG);
+		expect(await defaultSettingsFor(BUILT_IN_DEFAULTS, "claude-code", read)).toEqual({});
 		expect(read).not.toHaveBeenCalled();
 	});
 
 	it("fits the default to the agent's modes", async () => {
-		expect(await defaultSettingsFor(SET, async () => FALLBACK_PERMISSION_MODES)).toEqual({ approvalMode: "accept-edits", planMode: true });
-		expect(await defaultSettingsFor(SET, async () => GROK)).toEqual({});
+		expect(await defaultSettingsFor(SET, "claude-code", async () => CATALOG)).toEqual({ approvalMode: "accept-edits", planMode: true });
+		expect(await defaultSettingsFor(SET, "grok", async () => ({ models: [], permissionModes: GROK }))).toEqual({});
 	});
 
 	it("starts without the default when the read fails", async () => {
-		expect(await defaultSettingsFor(SET, async () => null)).toEqual({});
-		expect(await defaultSettingsFor(SET, () => Promise.reject(new Error("offline")))).toEqual({});
+		expect(await defaultSettingsFor(SET, "claude-code", async () => null)).toEqual({});
+		expect(await defaultSettingsFor(SET, "claude-code", () => Promise.reject(new Error("offline")))).toEqual({});
 	});
 
 	it("stops waiting for a slow read", async () => {
 		vi.useFakeTimers();
 		try {
-			const result = defaultSettingsFor(SET, () => new Promise(() => {}), 100);
+			const result = defaultSettingsFor(SET, "claude-code", () => new Promise(() => {}), 100);
 			await vi.advanceTimersByTimeAsync(100);
 			expect(await result).toEqual({});
 		} finally {

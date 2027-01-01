@@ -81,6 +81,10 @@ pub enum SessionUpdate {
     SessionInfo {
         title: Option<String>,
     },
+    /// Everything the agent runs in the background, in full, each time that
+    /// changes (`session_info_update` with `_meta["orc/background"]`; only
+    /// our own drivers send it).
+    Background(Vec<BackgroundTask>),
     /// The session's settings catalog, in full (`config_option_update`).
     ConfigOptions(Vec<ConfigOption>),
     /// The permission mode changed (`current_mode_update`), e.g. when the
@@ -136,8 +140,13 @@ impl SessionUpdate {
                     })
                     .unwrap_or_default(),
             },
-            "session_info_update" => Self::SessionInfo {
-                title: update["title"].as_str().map(str::to_string),
+            "session_info_update" => match update["_meta"]["orc/background"].as_array() {
+                Some(tasks) => {
+                    Self::Background(tasks.iter().filter_map(BackgroundTask::from_wire).collect())
+                }
+                None => Self::SessionInfo {
+                    title: update["title"].as_str().map(str::to_string),
+                },
             },
             "config_option_update" => Self::ConfigOptions(parse_config_options(update)),
             "current_mode_update" => match update["currentModeId"].as_str() {
@@ -157,6 +166,38 @@ impl SessionUpdate {
                 kind: other.to_string(),
             },
         }
+    }
+}
+
+/// A command or agent that goes on after the tool call that started it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTask {
+    pub id: String,
+    /// `shell`, `agent` or `other`.
+    pub kind: String,
+    pub description: String,
+    /// What a shell runs, when known.
+    pub command: Option<String>,
+    /// The tool call that started it.
+    pub tool_call_id: Option<String>,
+    /// RFC 3339.
+    pub started_at: String,
+}
+
+impl BackgroundTask {
+    fn from_wire(task: &Value) -> Option<Self> {
+        let text = |key: &str| {
+            let text = task[key].as_str().filter(|t| !t.is_empty());
+            text.map(str::to_string)
+        };
+        Some(Self {
+            id: text("id")?,
+            kind: text("kind").unwrap_or_else(|| "other".into()),
+            description: text("description").unwrap_or_default(),
+            command: text("command"),
+            tool_call_id: text("toolCallId"),
+            started_at: text("startedAt").unwrap_or_default(),
+        })
     }
 }
 

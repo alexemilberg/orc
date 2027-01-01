@@ -30,7 +30,7 @@ fn world() -> World {
         now: 0,
         due: vec![],
         focused: false,
-        settings: Notifications { needs_input: true, finished: true },
+        settings: Notifications { needs_input: true, finished: true, sound: true },
         session: json!({ "displayName": "Fix login" }),
         turns: json!([]),
         messages: json!([]),
@@ -251,7 +251,7 @@ fn stays_quiet_while_focused_also_later_about_the_same_approval() {
 #[test]
 fn follows_the_settings() {
     let mut w = world();
-    w.settings = Notifications { needs_input: false, finished: false };
+    w.settings = Notifications { needs_input: false, finished: false, sound: true };
     w.activities = json!([approval("a1", "npm install")]);
     w.send("waiting_input", 0);
     w.settle();

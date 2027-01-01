@@ -127,7 +127,7 @@ pub fn open_targets(app: &App) -> OpenTargets {
 }
 
 /// The button's app: the remembered one while it is installed, else the first editor, else the file manager.
-fn main_target(all: &OpenTargets) -> Option<&OpenTarget> {
+pub fn main_target(all: &OpenTargets) -> Option<&OpenTarget> {
     let kind = |k| all.targets.iter().find(|t| t.kind == k);
     all.targets.iter().find(|t| Some(&t.id) == all.preferred.as_ref()).or_else(|| kind(TargetKind::Editor)).or_else(|| kind(TargetKind::FileManager))
 }

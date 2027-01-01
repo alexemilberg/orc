@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { ChevronRight, TriangleAlert } from "lucide-react";
+import { ChevronRight, Settings, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { harnessName } from "../lib/composer-settings";
+import { openProjectSettings } from "./SettingsDialog";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { Project, ProjectSummary, SessionView } from "../../shared/bridge";
 import { api } from "../lib/api";
@@ -11,8 +13,6 @@ import { DetailList, DetailRow, Page, type Notice } from "./PageLayout";
 import { ChatContextMenu } from "./ChatContextMenu";
 import { NewChatComposer } from "./NewChatComposer";
 import { SessionGlyph, sessionTitle, statusText } from "./SessionStatus";
-
-const AGENT_NAMES: Record<string, string> = { "claude-code": "Claude Code" };
 
 export function ProjectPage({
 	summary,
@@ -60,7 +60,14 @@ export function ProjectPage({
 			title={summary.name}
 			notice={notice}
 			onDismissNotice={onDismissNotice}
-			actions={<RemoveProjectButton summary={summary} onRemoved={onRemoved} />}
+			actions={
+				<>
+					<Button variant="quiet" size="icon-sm" aria-label="Project settings" title="Project settings" onClick={() => openProjectSettings(id)}>
+						<Settings />
+					</Button>
+					<RemoveProjectButton summary={summary} onRemoved={onRemoved} />
+				</>
+			}
 		>
 			<section className="flex flex-col gap-4">
 				<h1 className="m-0 text-heading-sm font-semibold">{summary.name}</h1>
@@ -79,8 +86,9 @@ export function ProjectPage({
 						mono={project !== null && project.defaultBranch !== "auto"}
 						muted={project?.defaultBranch === "auto"}
 					/>
+					{project?.settings?.baseBranch ? <DetailRow label="Chats start from" value={project.settings.baseBranch} mono /> : null}
 					<DetailRow label="Session prefix" value={summary.sessionPrefix} mono />
-					<DetailRow label="Agent" value={project ? (AGENT_NAMES[project.agent] ?? project.agent) : "…"} />
+					{summary.defaultAgent ? <DetailRow label="Agent" value={harnessName(summary.defaultAgent)} /> : null}
 				</DetailList>
 				{loadError ? (
 					<p role="alert" className="m-0 text-label text-destructive">
@@ -88,7 +96,7 @@ export function ProjectPage({
 					</p>
 				) : null}
 			</section>
-			<ChatsSection projectId={id} sessions={sessions} disabled={folderMissing} onOpen={onOpenSession} />
+			<ChatsSection projectId={id} projectAgent={summary.defaultAgent} sessions={sessions} disabled={folderMissing} onOpen={onOpenSession} />
 		</Page>
 	);
 }
@@ -149,7 +157,7 @@ function RemoveProjectButton({ summary, onRemoved }: { summary: ProjectSummary; 
 	);
 }
 
-function ChatsSection({ projectId, sessions, disabled, onOpen }: { projectId: string; sessions: SessionView[]; disabled: boolean; onOpen: (id: string) => void }) {
+function ChatsSection({ projectId, projectAgent, sessions, disabled, onOpen }: { projectId: string; projectAgent?: string; sessions: SessionView[]; disabled: boolean; onOpen: (id: string) => void }) {
 	const { open, archived, done } = useMemo(() => splitChats(sessions), [sessions]);
 
 	return (
@@ -158,7 +166,7 @@ function ChatsSection({ projectId, sessions, disabled, onOpen }: { projectId: st
 				Chats
 			</h2>
 			{/* The agent's catalog is read again after each chat starts. */}
-			<NewChatComposer projectId={projectId} disabled={disabled} catalogKey={String(sessions.length)} onStarted={onOpen} />
+			<NewChatComposer projectId={projectId} projectAgent={projectAgent} disabled={disabled} catalogKey={String(sessions.length)} onStarted={onOpen} />
 			{open.length > 0 ? (
 				<ChatList sessions={open} onOpen={onOpen} />
 			) : (

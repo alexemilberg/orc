@@ -222,12 +222,16 @@ impl Choice {
 
 // ── The mode a new chat starts in ──
 
-/// How long a new chat waits for its agent's modes before starting without the default.
+/// How long a new chat waits for what its agent offers before starting without the default.
 pub const MODES_WAIT_MS: u64 = 2500;
 
-/// Settings → Chats sets the mode new chats start in; here it is fitted to a chat.
+/// Settings → Chats sets what new chats start with; here it is fitted to a chat.
 pub trait StartingMode {
-    fn is_built_in(&self) -> bool;
+    /// Whether a chat with the agent starts as it would without any defaults set.
+    fn is_built_in(&self, harness: &str) -> bool;
+    /// The agent's default model and effort under what was picked. Nothing until its models are known, and nothing it
+    /// no longer offers: a chat must not fail to start over a model that was taken away.
+    fn with_agent(&self, harness: &str, picked: &TurnSettings, models: &[ChatModel]) -> TurnSettings;
     /// The defaults under what was picked, not yet fitted to an agent.
     fn under(&self, picked: &TurnSettings) -> TurnSettings;
     /// The settings a new chat starts with: the defaults under what was picked, less what the agent does not offer.
@@ -236,8 +240,21 @@ pub trait StartingMode {
 }
 
 impl StartingMode for ChatDefaults {
-    fn is_built_in(&self) -> bool {
-        *self == Self::default()
+    fn is_built_in(&self, harness: &str) -> bool {
+        self.approval_mode == "default" && !self.plan_mode && !self.agents.contains_key(harness)
+    }
+
+    fn with_agent(&self, harness: &str, picked: &TurnSettings, models: &[ChatModel]) -> TurnSettings {
+        let Some(own) = self.agents.get(harness) else { return picked.clone() };
+        let mut out = picked.clone();
+        if out.model.is_none() {
+            out.model = own.model.clone().filter(|id| models.iter().any(|m| m.id == *id));
+        }
+        if out.reasoning_effort.is_none() {
+            let offered = chosen(models, out.model.as_deref()).and_then(|m| m.efforts.as_ref());
+            out.reasoning_effort = own.effort.clone().filter(|e| offered.is_some_and(|all| all.contains(e)));
+        }
+        out
     }
 
     fn under(&self, picked: &TurnSettings) -> TurnSettings {
@@ -403,7 +420,7 @@ mod tests {
 
     #[test]
     fn fits_the_defaults_to_what_the_agent_offers() {
-        let both = ChatDefaults { approval_mode: "accept-edits".into(), plan_mode: true };
+        let both = ChatDefaults { approval_mode: "accept-edits".into(), plan_mode: true, ..Default::default() };
         let none = TurnSettings::default();
         let claude = fallback_modes();
         // Nothing until the agent has said; picks go as made.
@@ -412,13 +429,35 @@ mod tests {
         assert_eq!(ChatDefaults::default().fitted(&none, &claude), none);
         assert_eq!(both.fitted(&none, &claude), modes(Some("accept-edits"), Some(true)));
         assert_eq!(both.fitted(&none, &grok()), none);
-        let auto = ChatDefaults { approval_mode: "auto".into(), plan_mode: true };
+        let auto = ChatDefaults { approval_mode: "auto".into(), plan_mode: true, ..Default::default() };
         assert_eq!(auto.fitted(&none, &claude), modes(None, Some(true)));
         // Picks win, unless the agent turns out not to offer them.
         let picked = modes(Some("bypass-permissions"), Some(false));
         assert_eq!(both.fitted(&picked, &claude), picked);
         assert_eq!(ChatDefaults::default().fitted(&modes(Some("accept-edits"), Some(true)), &grok()), none);
         assert_eq!(ChatDefaults::default().fitted(&modes(Some("default"), Some(false)), &grok()), modes(Some("default"), Some(false)));
+    }
+
+    #[test]
+    fn an_agents_defaults_go_under_the_picks_while_it_offers_them() {
+        use crate::settings::AgentDefaults;
+        let d = |model: Option<&str>, level: &str| ChatDefaults {
+            agents: [("codex".to_owned(), AgentDefaults { model: model.map(Into::into), effort: Some(level.into()) })].into(),
+            ..Default::default()
+        };
+        let models = [model("gpt", "GPT", true, &["low", "high"], None), model("mini", "Mini", false, &["low"], None)];
+        let none = TurnSettings::default();
+        let run = |m: Option<&str>, e: Option<&str>| TurnSettings { model: m.map(Into::into), reasoning_effort: e.map(Into::into), ..Default::default() };
+        assert_eq!(d(Some("mini"), "low").with_agent("codex", &none, &models), run(Some("mini"), Some("low")));
+        assert_eq!(d(Some("mini"), "low").with_agent("codex", &none, &[]), none);
+        assert_eq!(d(Some("mini"), "low").with_agent("claude-code", &none, &models), none);
+        // Without a model of its own the effort is the default model's; the small one has no high.
+        assert_eq!(d(None, "high").with_agent("codex", &none, &models), run(None, Some("high")));
+        assert_eq!(d(Some("mini"), "high").with_agent("codex", &none, &models), run(Some("mini"), None));
+        assert_eq!(d(Some("gone"), "high").with_agent("codex", &none, &models), run(None, Some("high")));
+        // Picks win, the agent's own default among them.
+        assert_eq!(d(Some("mini"), "low").with_agent("codex", &run(Some("gpt"), Some("default")), &models), run(Some("gpt"), Some("default")));
+        assert!(!d(None, "low").is_built_in("codex") && d(None, "low").is_built_in("grok"));
     }
 
     #[test]

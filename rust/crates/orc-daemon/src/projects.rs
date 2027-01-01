@@ -1,9 +1,10 @@
-//! Projects: `GET/POST /api/v1/projects`, `GET/DELETE /api/v1/projects/{id}`.
+//! Projects: `GET/POST /api/v1/projects`, `GET/PATCH/DELETE /api/v1/projects/{id}`.
 //!
 //! Ported from the Go daemon (`backend/internal/service/project`): same JSON
 //! shapes, error codes and rules for ids, display names, session prefixes and
 //! duplicate paths; cloning is in [`crate::clone`]. Not yet supported:
-//! workspace projects, per-project config, settings updates.
+//! workspace projects, the Go daemon's per-project config. Our own settings
+//! are in [`crate::preferences`].
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -22,10 +23,11 @@ use unicode_normalization::char::is_combining_mark;
 
 use crate::envelope::ApiError;
 use crate::git;
+use crate::preferences::{self, ProjectSettings, ProjectSettingsInput};
 
 /// Longest display name, in characters (Go: `maxDisplayNameLen`).
 pub const MAX_DISPLAY_NAME_LEN: usize = 100;
-/// The agent new projects report until per-project agents exist.
+/// The agent of a project that has none set.
 pub const DEFAULT_AGENT: &str = "claude-code";
 /// Reported when no default branch is known (Go: `domain.DefaultBranchAuto`).
 pub const DEFAULT_BRANCH_AUTO: &str = "auto";
@@ -33,6 +35,7 @@ const KIND_SINGLE_REPO: &str = "single_repo";
 
 pub const EVENT_PROJECT_CREATED: &str = "project_created";
 pub const EVENT_PROJECT_REMOVED: &str = "project_removed";
+pub const EVENT_PROJECT_UPDATED: &str = "project_updated";
 
 // ── Wire types ──────────────────────────────────────────────────────────────
 
@@ -46,6 +49,9 @@ pub struct ProjectSummary {
     pub kind: String,
     pub session_prefix: String,
     pub folder_missing: bool,
+    /// Rust-only: the agent set for the project's new chats; empty for none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub default_agent: String,
 }
 
 /// `Project` in the Go OpenAPI spec.
@@ -60,6 +66,8 @@ pub struct Project {
     pub default_branch: String,
     pub folder_missing: bool,
     pub agent: String,
+    /// Rust-only.
+    pub settings: ProjectSettings,
 }
 
 /// `AddProjectInput` in the Go OpenAPI spec.
@@ -111,9 +119,21 @@ impl Projects {
         let rows = self.store.list_projects(false).await.map_err(|e| {
             ApiError::internal_cause("PROJECTS_LIST_FAILED", "Failed to load projects", &e)
         })?;
+        let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+        let agents = self
+            .store
+            .read(move |c| {
+                ids.iter()
+                    .map(|id| Ok(preferences::read_project(c, id)?.agent))
+                    .collect::<anyhow::Result<Vec<String>>>()
+            })
+            .await
+            .map_err(load_failed)?;
         Ok(rows
             .into_iter()
-            .map(|row| ProjectSummary {
+            .zip(agents)
+            .map(|(row, default_agent)| ProjectSummary {
+                default_agent,
                 session_prefix: resolve_session_prefix(&row),
                 folder_missing: !is_dir(Path::new(&row.path)),
                 name: display_name(&row),
@@ -128,7 +148,7 @@ impl Projects {
         validate_project_id(id)?;
         let row = self.load(id).await?;
         match row {
-            Some(row) if row.archived_at.is_none() => Ok(project_from_row(row).await),
+            Some(row) if row.archived_at.is_none() => self.with_settings(row).await,
             _ => Err(project_not_found()),
         }
     }
@@ -281,7 +301,63 @@ impl Projects {
             // Registered: orc no longer owns the checkout's cleanup.
             crate::clone::remove_marker(&path);
         }
-        Ok(project_from_row(record).await)
+        self.with_settings(record).await
+    }
+
+    /// The project as the API shows it.
+    async fn with_settings(&self, row: ProjectRecord) -> Result<Project, ApiError> {
+        let settings = self.settings(&row.id).await?;
+        Ok(project_from_row(row, settings).await)
+    }
+
+    async fn settings(&self, id: &str) -> Result<ProjectSettings, ApiError> {
+        let id = id.to_string();
+        self.store
+            .read(move |c| preferences::read_project(c, &id))
+            .await
+            .map_err(load_failed)
+    }
+
+    /// Changes the project's settings; what `input` leaves out stays.
+    pub async fn update(&self, id: &str, input: ProjectSettingsInput) -> Result<Project, ApiError> {
+        validate_project_id(id)?;
+        let row = self
+            .load(id)
+            .await?
+            .filter(|row| row.archived_at.is_none())
+            .ok_or_else(project_not_found)?;
+        let _guard = self.add_lock.lock().await;
+        let before = self.settings(id).await?;
+        let mut settings = before.clone();
+        input.apply(&mut settings)?;
+        // A branch no chat could start from is refused now, not at each chat.
+        if settings.base_branch != before.base_branch && !settings.base_branch.is_empty() {
+            crate::worktree::resolve_base(Path::new(&row.path), &settings.base_branch)
+                .await
+                .map_err(|e| ApiError::bad_request("BRANCH_NOT_FOUND", e))?;
+        }
+        let (sid, raw) = (
+            id.to_string(),
+            serde_json::to_string(&settings).expect("settings are plain JSON"),
+        );
+        let (saved, _) = self
+            .store
+            .write(move |c| {
+                let saved = orc_store::preferences::set_project(c, &sid, &raw)?;
+                let event = NewEvent {
+                    project_id: sid.clone(),
+                    session_id: None,
+                    event_type: EVENT_PROJECT_UPDATED,
+                    payload: json!({ "projectId": sid }),
+                };
+                Ok((saved, if saved { vec![event] } else { Vec::new() }))
+            })
+            .await
+            .map_err(load_failed)?;
+        if !saved {
+            return Err(project_not_found());
+        }
+        Ok(project_from_row(row, settings).await)
     }
 
     pub async fn remove(&self, id: &str) -> Result<(), ApiError> {
@@ -331,7 +407,7 @@ fn not_supported(message: &str) -> ApiError {
     ApiError::bad_request("NOT_SUPPORTED", message)
 }
 
-async fn project_from_row(row: ProjectRecord) -> Project {
+async fn project_from_row(row: ProjectRecord, settings: ProjectSettings) -> Project {
     let path = PathBuf::from(&row.path);
     let folder_missing = !is_dir(&path);
     let default_branch = if folder_missing {
@@ -347,7 +423,12 @@ async fn project_from_row(row: ProjectRecord) -> Project {
         repo: row.repo_origin_url,
         default_branch,
         folder_missing,
-        agent: DEFAULT_AGENT.into(),
+        agent: if settings.agent.is_empty() {
+            DEFAULT_AGENT.into()
+        } else {
+            settings.agent.clone()
+        },
+        settings,
     }
 }
 
@@ -550,6 +631,23 @@ pub async fn get_handler(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let project = projects.get(&id).await?;
     Ok(Json(json!({ "status": "ok", "project": project })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateProjectInput {
+    pub settings: ProjectSettingsInput,
+}
+
+/// `PATCH /api/v1/projects/{id}`, Rust-only: `{settings}` → `{project}`.
+pub async fn patch_handler(
+    State(projects): State<Arc<Projects>>,
+    UrlPath(id): UrlPath<String>,
+    body: Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let input: UpdateProjectInput =
+        serde_json::from_slice(&body).map_err(|e| ApiError::invalid_json(&e))?;
+    let project = projects.update(&id, input.settings).await?;
+    Ok(Json(json!({ "project": project })))
 }
 
 pub async fn remove_handler(

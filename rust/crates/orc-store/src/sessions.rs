@@ -374,6 +374,13 @@ pub fn close_out_after_restart(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         ids.extend(rows);
     }
+    // The worktree was there and its setup was still running.
+    conn.execute(
+        "UPDATE sessions SET workspace_state = 'ready',
+             workspace_note = 'The setup was cut short: the daemon stopped.'
+         WHERE workspace_state = 'preparing' AND branch != ''",
+        [],
+    )?;
     conn.execute(
         "UPDATE conversation_turns SET state = 'interrupted', completed_at = ?1,
              error_message = 'The daemon stopped during this turn.', failure_code = 'DAEMON_RESTARTED'

@@ -8,6 +8,7 @@ use super::new_chat::{self, Start, To};
 use super::{attachments, pickers};
 use crate::app::App;
 use crate::icons;
+use crate::settings::SendKey;
 use crate::theme::{CAPTION, HEADING, RADIUS_LG, weight};
 use crate::ui::{self, Size, Ui, Variant, glyph, label, spinner};
 
@@ -56,7 +57,7 @@ pub fn plain_home(app: &App, _: &mut Cx<App>, ui: &mut Ui) -> El {
     let go = ui::icon_button(&icons::ARROW_UP, "Start chat")
         .variant(Variant::Primary)
         .lead(mark)
-        .help("Start chat (Enter)")
+        .help(format!("Start chat ({})", SendKey::of(&app.prefs).label()))
         .disabled(off || !draft.is_some_and(|d| d.can_send()))
         .on_press(move |app: &mut App| new_chat::start(app, &press));
     right = right.child(go.build(&t).key("plain-start"));

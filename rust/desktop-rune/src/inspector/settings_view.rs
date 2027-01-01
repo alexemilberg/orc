@@ -31,10 +31,8 @@ fn select(app: &App, ui: &mut Ui, key: &str, label: &str, value: &str, choices: 
     select.show(app, ui, move |app, value, _| set(app, |c| on(c, Some(value).filter(|v| *v != APP))))
 }
 
-pub fn view(app: &App, ui: &mut Ui) -> El {
+pub fn view(app: &App, ui: &mut Ui, narrow: bool) -> El {
     let t = ui.t.clone();
-    // As the dialog around it, which has no room beside a name in a narrow window.
-    let narrow = ui.size.0 < 640.0;
     let choice = &app.inspector.choice;
     let fonts = app.inspector.fonts.as_deref();
     // A chosen font stays in the list when it is no longer installed.

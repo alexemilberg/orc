@@ -1,6 +1,7 @@
 //! The details rail beside a chat, and the files, diffs and commits its tabs show.
 
 mod activity;
+mod box_tabs;
 mod changes;
 mod code;
 mod code_look;
@@ -30,6 +31,7 @@ pub mod time;
 mod tree;
 mod workspace;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -39,9 +41,10 @@ use serde_json::Value;
 use crate::peek::{self, Side};
 use crate::app::{App, Feature};
 use crate::chat::{self, tabs::Tab};
+use crate::composer::Over;
 use crate::prefs::Prefs;
 use crate::ui::Ui;
-use crate::wire::Conversation;
+use crate::wire::{Conversation, SessionView};
 
 use code_look::{Choice, Look};
 use rail_prefs::{Rail, RailPrefs};
@@ -66,6 +69,9 @@ pub struct State {
     rails: RailPrefs,
     /// The rail's own reads and choices, by chat.
     chats: HashMap<String, rail::Chat>,
+    /// The tab open over each chat's message box, and what those tabs say.
+    box_tabs: HashMap<String, box_tabs::BoxTab>,
+    facts: RefCell<HashMap<String, Rc<box_tabs::Facts>>>,
     docs: HashMap<String, Docs>,
     /// How far each tab was scrolled.
     places: HashMap<String, (f32, f32)>,
@@ -119,9 +125,10 @@ impl State {
 
 pub const FEATURE: Feature = Feature {
     navigated: |app, _| {
+        let shown = app.shown_chats();
+        app.inspector.facts.borrow_mut().retain(|chat, _| shown.contains(chat));
         // Keep what is on screen and a few more, for going back and forth.
         if app.inspector.docs.len() > 8 {
-            let shown = app.shown_chats();
             app.inspector.docs.retain(|chat, _| shown.contains(chat));
         }
     },
@@ -167,6 +174,11 @@ pub fn rail_open(app: &App, chat: &str) -> bool {
 
 fn has_rail(app: &App, chat: &str) -> bool {
     app.data.session(chat).is_some_and(|s| !s.is_plain())
+}
+
+/// The tabs on a chat's message box, for what the rail tells and what runs now.
+pub fn box_tabs(app: &App, cx: &Cx<App>, ui: &Ui, s: &SessionView) -> Option<Over> {
+    box_tabs::view(app, cx, ui, s)
 }
 
 pub fn toggle_rail(app: &mut App, chat: &str) {

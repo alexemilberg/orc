@@ -42,7 +42,7 @@ use orc_store::sessions::{self, SessionPatch, SessionRecord, activity};
 use orc_store::{NewEvent, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
 use crate::agent::{self, AgentSettings, Harness};
@@ -52,12 +52,14 @@ use crate::chat::{self, Command, driver_unavailable, new_id, updated_event};
 use crate::commands;
 use crate::elsewhere;
 use crate::envelope::ApiError;
+use crate::preferences;
 use crate::projects::{self, MAX_DISPLAY_NAME_LEN, Projects};
 use crate::pull_requests;
 use crate::sent;
 use crate::settings::{self, SettingsInput};
 use crate::workspace_git::{self, ReadError, SaveError};
 use crate::worktree::{Removal, Worktrees};
+use crate::worktree_setup;
 
 /// What a chat's `workspace` object reports.
 mod workspace {
@@ -74,6 +76,7 @@ mod workspace {
     pub const REMOVED: &str = "removed";
     pub const KEPT: &str = "kept";
     pub const NOTE_PREPARING: &str = "Preparing the worktree";
+    pub const NOTE_SETUP: &str = "Setting up the worktree";
     pub const NOTE_UNCOMMITTED: &str = "uncommitted changes";
     pub const NOTE_BRANCH_KEPT: &str = "The branch was kept";
 }
@@ -91,6 +94,7 @@ pub struct Sessions {
     /// Each entry carries the generation it was registered with, so an agent
     /// that exits late cannot unregister the one that replaced it.
     live: Mutex<HashMap<String, (u64, mpsc::UnboundedSender<Command>)>>,
+    background: chat::BackgroundWork,
     generation: AtomicU64,
     /// Work that outlives a request and writes to the store: chat tasks and
     /// preparing and removing worktrees. [`Self::shutdown`] waits for it.
@@ -109,6 +113,9 @@ pub struct Sessions {
     /// Each chat's transcript as last read (its size and time), and whether
     /// its latest turn was another client's. See [`Self::catch_up`].
     transcripts: Mutex<HashMap<String, (Stamp, bool)>>,
+    /// Chats whose worktree is being prepared, to cut their setup command
+    /// short when they are ended.
+    preparing: Mutex<HashMap<String, Arc<Notify>>>,
     me: Weak<Sessions>,
 }
 
@@ -201,10 +208,6 @@ pub const MAX_ATTACHMENT_BASE64: usize = 5 * 1024 * 1024;
 const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// The largest send request: every image at its limit, plus the text.
 pub const MAX_SEND_BODY: usize = MAX_ATTACHMENTS * MAX_ATTACHMENT_BASE64 + 1024 * 1024;
-
-/// How long a chat marked done waits before the daemon ends it for good: a
-/// mistaken click can still be taken back, and the worktree outlives the day.
-pub const END_DELAY: chrono::TimeDelta = chrono::TimeDelta::hours(12);
 
 /// How often the daemon looks for chats whose end is due.
 const END_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
@@ -366,6 +369,7 @@ impl Sessions {
             ),
             worktrees: Worktrees::new(worktrees_root),
             live: Mutex::new(HashMap::new()),
+            background: chat::BackgroundWork::default(),
             generation: AtomicU64::new(0),
             tasks: Mutex::new(JoinSet::new()),
             stop: watch::channel(false).0,
@@ -373,6 +377,7 @@ impl Sessions {
             agent_tools: OnceLock::new(),
             bot_plugins: Mutex::default(),
             transcripts: Mutex::default(),
+            preparing: Mutex::default(),
             me: me.clone(),
         })
     }
@@ -579,6 +584,7 @@ impl Sessions {
         let mut live = self.live.lock().expect("live lock");
         if live.get(id).is_some_and(|(g, _)| *g == generation) {
             live.remove(id);
+            self.background.lock().expect("background lock").remove(id);
         }
     }
 
@@ -612,6 +618,7 @@ impl Sessions {
                         Some(me.agent_launch(&session, &session.permission_mode))
                     })
                 }),
+                background: self.background.clone(),
             },
             resume,
             first_turn,
@@ -815,9 +822,16 @@ impl Sessions {
         };
         if let Some(me) = self.me.upgrade() {
             let session = session.clone();
+            let ended = Arc::new(Notify::new());
+            self.preparing
+                .lock()
+                .expect("preparing lock")
+                .insert(session.id.clone(), ended.clone());
             self.spawn_task(async move {
-                me.provision(session, repo, generation, first_turn, commands)
+                let id = session.id.clone();
+                me.provision(session, repo, generation, first_turn, commands, &ended)
                     .await;
+                me.preparing.lock().expect("preparing lock").remove(&id);
             });
         }
         let prompt_bytes = prompt.map(|p| p.len()).unwrap_or(0);
@@ -1073,11 +1087,32 @@ impl Sessions {
         generation: u64,
         first_turn: Option<(String, Prompt)>,
         mut commands: mpsc::UnboundedReceiver<Command>,
+        ended: &Notify,
     ) {
         let session_id = session.id.clone();
+        let project_id = session.project_id.clone();
+        let (branch_prefix, project) = self
+            .store
+            .read(move |c| {
+                Ok((
+                    preferences::read_daemon(c)?.branch_prefix,
+                    preferences::read_project(c, &project_id)?,
+                ))
+            })
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(session = %session_id, error = %format!("{err:#}"), "could not read the settings; using the defaults");
+                (crate::worktree::BRANCH_PREFIX.into(), Default::default())
+            });
         let worktree = match self
             .worktrees
-            .create(&repo, &session.project_id, &session_id)
+            .create(
+                &repo,
+                &session.project_id,
+                &session_id,
+                &branch_prefix,
+                &project.base_branch,
+            )
             .await
         {
             Ok(worktree) => worktree,
@@ -1134,6 +1169,7 @@ impl Sessions {
             }
         };
 
+        let setting_up = worktree_setup::needed(&project);
         let workspace = worktree.path.display().to_string();
         let branch = worktree.branch.clone();
         let base_ref = worktree.base_ref.clone();
@@ -1151,8 +1187,12 @@ impl Sessions {
                         base_ref: Some(base_ref),
                         base_sha: Some(base_sha),
                         workspace_kind: Some(workspace::KIND_WORKTREE.into()),
-                        workspace_state: Some(workspace::READY.into()),
-                        workspace_note: Some(String::new()),
+                        workspace_state: (!setting_up).then(|| workspace::READY.into()),
+                        workspace_note: Some(if setting_up {
+                            workspace::NOTE_SETUP.into()
+                        } else {
+                            String::new()
+                        }),
                         ..Default::default()
                     },
                     Utc::now(),
@@ -1161,8 +1201,16 @@ impl Sessions {
                 Ok((session, updated_event(c, &id_for_write)?))
             })
             .await;
+        let stored = match stored {
+            Ok((session, _)) if setting_up => {
+                self.set_up(session, &repo, &worktree.path, &project, ended)
+                    .await
+            }
+            Ok((session, _)) => Ok(session),
+            Err(err) => Err(err),
+        };
         let session = match stored {
-            Ok((session, _)) => session,
+            Ok(session) => session,
             Err(err) => {
                 tracing::warn!(
                     session = %session_id,
@@ -1174,6 +1222,42 @@ impl Sessions {
             }
         };
         self.spawn_actor(&session, generation, None, first_turn, commands);
+    }
+
+    /// Runs the project's setup in the new worktree, until it is done or the
+    /// chat is `ended`, and records how it went. A setup that failed is a note
+    /// on the chat: its agent can still work, and may even fix it.
+    async fn set_up(
+        &self,
+        session: SessionRecord,
+        repo: &Path,
+        worktree: &Path,
+        project: &preferences::ProjectSettings,
+        ended: &Notify,
+    ) -> anyhow::Result<SessionRecord> {
+        let result = tokio::select! {
+            result = worktree_setup::run(repo, worktree, project) => result,
+            () = ended.notified() => Ok(()),
+        };
+        let note = result.err().unwrap_or_default();
+        if !note.is_empty() {
+            tracing::warn!(session = %session.id, error = %note, "could not set up the worktree");
+        }
+        let id = session.id.clone();
+        let (session, _) = self
+            .store
+            .write(move |c| {
+                let patch = SessionPatch {
+                    workspace_state: Some(workspace::READY.into()),
+                    workspace_note: Some(note),
+                    ..Default::default()
+                };
+                let session = sessions::update(c, &id, &patch, Utc::now())?
+                    .ok_or_else(|| anyhow::anyhow!("session vanished"))?;
+                Ok((session, updated_event(c, &id)?))
+            })
+            .await?;
+        Ok(session)
     }
 
     pub async fn list(&self, project: Option<String>) -> Result<Vec<Value>, ApiError> {
@@ -1221,6 +1305,9 @@ impl Sessions {
     /// (see [`Self::retire_worktree_later`]).
     pub async fn terminate(&self, id: &str) -> Result<(), ApiError> {
         let session = self.load(id).await?;
+        if let Some(ended) = self.preparing.lock().expect("preparing lock").get(id) {
+            ended.notify_one();
+        }
         if let Some(sender) = self.sender(id) {
             let (reply, done) = oneshot::channel();
             // Unanswered: the chat never got an agent (its worktree failed),
@@ -1477,7 +1564,22 @@ impl Sessions {
             .map_err(internal)?;
         let session = session.ok_or_else(not_found)?;
         let live = self.sender(&session.id).is_some();
-        Ok(snapshot_view(&session, &conv, live))
+        let mut view = snapshot_view(&session, &conv, live);
+        view["background"] = self.background_view(&session.id);
+        Ok(view)
+    }
+
+    /// The commands and agents a chat's agent runs in the background now.
+    fn background_view(&self, id: &str) -> Value {
+        let all = self.background.lock().expect("background lock");
+        let tasks = all.get(id).map_or(&[][..], Vec::as_slice);
+        let view = |t: &orc_acp::BackgroundTask| {
+            json!({
+                "id": t.id, "kind": t.kind, "description": t.description, "command": t.command,
+                "toolCallId": t.tool_call_id, "startedAt": t.started_at,
+            })
+        };
+        tasks.iter().map(view).collect()
     }
 
     /// `GET .../conversation/file-diff`: one file's edits, in order, for the
@@ -2528,7 +2630,13 @@ pub fn session_view(s: &SessionRecord) -> Value {
     let (status, display_status) = if s.is_terminated {
         ("terminated", "Terminated")
     } else if s.workspace_state == workspace::PREPARING {
-        ("working", workspace::NOTE_PREPARING)
+        let setting_up = s.workspace_note == workspace::NOTE_SETUP;
+        let note = if setting_up {
+            workspace::NOTE_SETUP
+        } else {
+            workspace::NOTE_PREPARING
+        };
+        ("working", note)
     } else {
         match s.activity_state.as_str() {
             activity::WAITING_INPUT => ("needs_input", "Needs input"),
@@ -2817,13 +2925,18 @@ pub async fn reopen_handler(
 }
 
 /// `POST /api/v1/sessions/{id}/finish`: marks the chat done; the daemon ends
-/// it after `END_DELAY` → `{session}` (with `endsAt`).
+/// it after the time in its settings → `{session}` (with `endsAt`).
 pub async fn finish_handler(
     State(s): State<Arc<Sessions>>,
     UrlPath(id): UrlPath<String>,
 ) -> Result<Json<Value>, ApiError> {
     s.refuse_bot(&id).await?;
-    let at = Utc::now() + END_DELAY;
+    let settings = s
+        .store
+        .read(preferences::read_daemon)
+        .await
+        .map_err(internal)?;
+    let at = Utc::now() + settings.end_after();
     Ok(Json(
         json!({ "session": s.schedule_end(&id, Some(at)).await? }),
     ))

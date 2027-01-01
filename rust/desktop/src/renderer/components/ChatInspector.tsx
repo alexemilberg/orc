@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import type { ConversationSnapshot, GitCommit, SessionView } from "../../shared/bridge";
 import { getBridge } from "../bridge";
 import { contextReading, formatTokens } from "../lib/composer-settings";
-import { buildInspector, feedTime, formatDuration, type ChangedFile, type ChatStatusTone, type FeedEvent, type FeedTone, type TurnSummary } from "../lib/inspector";
+import { buildInspector, feedTime, formatDuration, type ChangedFile, type ChatStatusTone, type FeedEvent, type FeedTone, type PlanSummary, type TurnSummary } from "../lib/inspector";
 import { INSPECTOR_MAX_WIDTH, INSPECTOR_MIN_WIDTH, type InspectorSection, type RailTab } from "../lib/inspector-prefs";
 import { shortcutLabel } from "../lib/shortcuts";
 import { subAgents, type SubAgent } from "../lib/sub-agents";
@@ -220,17 +220,7 @@ function Overview({
 
 			{model.plan ? (
 				<Section title="Plan" meta={`${model.plan.done}/${model.plan.total}`} open={sections.plan} onToggle={() => onToggleSection("plan")}>
-					<ul className="m-0 flex list-none flex-col gap-1 px-1.5 text-label">
-						{model.plan.entries.map((entry, i) => {
-							const Mark = entry.status === "completed" ? CircleCheck : entry.status === "in_progress" ? CircleDot : Circle;
-							return (
-								<li key={i} className={cn("flex items-start gap-2", entry.status === "completed" && "text-muted-foreground line-through decoration-passive")}>
-									<Mark aria-label={entry.status.replace("_", " ")} size={12} className={cn("mt-0.5 shrink-0", entry.status === "in_progress" && "text-status-working")} />
-									<span className="min-w-0">{entry.content}</span>
-								</li>
-							);
-						})}
-					</ul>
+					<PlanList plan={model.plan} />
 				</Section>
 			) : null}
 
@@ -269,6 +259,50 @@ function Overview({
 	);
 }
 
+/** The plan's steps, the finished ones struck through. */
+export function PlanList({ plan }: { plan: PlanSummary }) {
+	return (
+		<ul className="m-0 flex list-none flex-col gap-1 px-1.5 text-label">
+			{plan.entries.map((entry, i) => {
+				const Mark = entry.status === "completed" ? CircleCheck : entry.status === "in_progress" ? CircleDot : Circle;
+				return (
+					<li key={i} className={cn("flex items-start gap-2", entry.status === "completed" && "text-muted-foreground line-through decoration-passive")}>
+						<Mark aria-label={entry.status.replace("_", " ")} size={12} className={cn("mt-0.5 shrink-0", entry.status === "in_progress" && "text-status-working")} />
+						<span className="min-w-0">{entry.content}</span>
+					</li>
+				);
+			})}
+		</ul>
+	);
+}
+
+/** A changed file; clicking it opens its diff across the chat. */
+export function FileRow({ file, onOpenFile }: { file: ChangedFile; onOpenFile: (path: string) => void }) {
+	return (
+		<li title={`${file.path}: show the diff`}>
+			<button
+				type="button"
+				onClick={() => onOpenFile(file.path)}
+				className="flex h-7 w-full items-center gap-2 px-[18px] text-left text-label outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+			>
+				{file.running ? (
+					<span className="flex w-3.5 shrink-0 justify-center">
+						<LoaderCircle aria-label="Editing" size={12} className="animate-spin text-status-working motion-reduce:animate-none" />
+					</span>
+				) : (
+					<StatusMark status={file.status} />
+				)}
+				<FilePath path={file.path} />
+				{file.additions || file.deletions ? (
+					<ChangeCounts additions={file.additions} deletions={file.deletions} />
+				) : file.edits > 1 ? (
+					<span className="shrink-0 font-mono text-caption tabular-nums text-passive">×{file.edits}</span>
+				) : null}
+			</button>
+		</li>
+	);
+}
+
 /**
  * The chat's changed files, newest first: the first {@link RAIL_FILES_SHOWN},
  * and the rest behind "Show all". Clicking one opens its diff across the chat.
@@ -281,27 +315,7 @@ function RailFiles({ files, onOpenFile }: { files: ChangedFile[]; onOpenFile: (p
 		<div className="flex flex-col">
 			<ul id={listId} className="-mx-3 my-0 flex list-none flex-col p-0">
 				{shown.map((file) => (
-					<li key={file.path} title={`${file.path}: show the diff`}>
-						<button
-							type="button"
-							onClick={() => onOpenFile(file.path)}
-							className="flex h-7 w-full items-center gap-2 px-[18px] text-left text-label outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-						>
-							{file.running ? (
-								<span className="flex w-3.5 shrink-0 justify-center">
-									<LoaderCircle aria-label="Editing" size={12} className="animate-spin text-status-working motion-reduce:animate-none" />
-								</span>
-							) : (
-								<StatusMark status={file.status} />
-							)}
-							<FilePath path={file.path} />
-							{file.additions || file.deletions ? (
-								<ChangeCounts additions={file.additions} deletions={file.deletions} />
-							) : file.edits > 1 ? (
-								<span className="shrink-0 font-mono text-caption tabular-nums text-passive">×{file.edits}</span>
-							) : null}
-						</button>
-					</li>
+					<FileRow key={file.path} file={file} onOpenFile={onOpenFile} />
 				))}
 			</ul>
 			{files.length > RAIL_FILES_SHOWN ? (

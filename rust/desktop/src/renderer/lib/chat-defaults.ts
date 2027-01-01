@@ -1,6 +1,6 @@
 /**
- * The conversation mode a new chat starts in: an approval mode and whether
- * plan mode is on. Set in Settings → Chats, stored in localStorage (every
+ * What a new chat starts with: its agent, that agent's model and effort, an
+ * approval mode and whether plan mode is on. Set in Settings → Chats, stored in localStorage (every
  * window shares it) and applied by the new-chat composer, where a pick still
  * changes it for that one chat.
  *
@@ -9,8 +9,8 @@
  * part it does not offer falls back to the agent's default.
  */
 import { useSyncExternalStore } from "react";
-import type { PermissionModeChoice, TurnSettings } from "../../shared/bridge";
-import { approvalChoices, offersPlan } from "./composer-settings";
+import type { ChatModel, ModelsResponse, PermissionModeChoice, TurnSettings } from "../../shared/bridge";
+import { approvalChoices, HARNESSES, offersPlan } from "./composer-settings";
 
 export const CHAT_DEFAULTS_KEY = "orc.chat-defaults";
 
@@ -28,7 +28,18 @@ export const APPROVAL_MODE_LABELS: Record<ApprovalMode, string> = {
 export interface ChatDefaults {
 	approvalMode: ApprovalMode;
 	planMode: boolean;
+	/** The agent offered first; Claude Code when missing. */
+	harness?: string;
+	/** What each agent runs with, by its id; its own default where missing. */
+	agents?: Readonly<Record<string, AgentDefaults>>;
 }
+
+export interface AgentDefaults {
+	model?: string;
+	effort?: string;
+}
+
+const FIRST_HARNESS = "claude-code";
 
 export const BUILT_IN_DEFAULTS: ChatDefaults = { approvalMode: "default", planMode: false };
 
@@ -48,12 +59,67 @@ export function parseChatDefaults(raw: string | null): ChatDefaults {
 	}
 	if (!stored || typeof stored !== "object" || Array.isArray(stored)) return BUILT_IN_DEFAULTS;
 	const obj = stored as Record<string, unknown>;
-	return { approvalMode: isApprovalMode(obj.approvalMode) ? obj.approvalMode : BUILT_IN_DEFAULTS.approvalMode, planMode: obj.planMode === true };
+	const agents = parseAgents(obj.agents);
+	return {
+		approvalMode: isApprovalMode(obj.approvalMode) ? obj.approvalMode : BUILT_IN_DEFAULTS.approvalMode,
+		planMode: obj.planMode === true,
+		...(isHarness(obj.harness) ? { harness: obj.harness } : {}),
+		...(agents ? { agents } : {}),
+	};
 }
 
-/** Whether these are the defaults a chat has without any set. */
-export function isBuiltIn(defaults: ChatDefaults): boolean {
-	return defaults.approvalMode === BUILT_IN_DEFAULTS.approvalMode && defaults.planMode === BUILT_IN_DEFAULTS.planMode;
+function isHarness(value: unknown): value is string {
+	return HARNESSES.some((h) => h.id === value && h.available);
+}
+
+function parseAgents(value: unknown): Record<string, AgentDefaults> | null {
+	if (!value || typeof value !== "object") return null;
+	const agents: Record<string, AgentDefaults> = {};
+	for (const [id, raw] of Object.entries(value)) {
+		if (!isHarness(id) || !raw || typeof raw !== "object") continue;
+		const { model, effort } = raw as Record<string, unknown>;
+		const own: AgentDefaults = {};
+		if (typeof model === "string" && model) own.model = model;
+		if (typeof effort === "string" && effort) own.effort = effort;
+		if (own.model || own.effort) agents[id] = own;
+	}
+	return Object.keys(agents).length > 0 ? agents : null;
+}
+
+/** The agent a new chat is offered first: the project's (`own`), else the default one. */
+export function firstHarness(defaults: ChatDefaults, own?: string): string {
+	return isHarness(own) ? own : (defaults.harness ?? FIRST_HARNESS);
+}
+
+/** The same for a plain chat or a bot, which not every agent can run. */
+export function firstPlainHarness(defaults: ChatDefaults): string {
+	return HARNESSES.some((h) => h.id === defaults.harness && h.plainChats) ? defaults.harness! : FIRST_HARNESS;
+}
+
+/** Sets one agent's model and effort; empty ones are its own default. */
+export function setAgentDefaults(harness: string, next: AgentDefaults): void {
+	setChatDefaults({ agents: { ...readChatDefaults().agents, [harness]: next } });
+}
+
+/** Whether a chat with `harness` starts as it would without any defaults set. */
+export function isBuiltIn(defaults: ChatDefaults, harness?: string): boolean {
+	const own = harness ? defaults.agents?.[harness] : undefined;
+	return defaults.approvalMode === BUILT_IN_DEFAULTS.approvalMode && defaults.planMode === BUILT_IN_DEFAULTS.planMode && !own?.model && !own?.effort;
+}
+
+/**
+ * The agent's default model and effort under what was picked. Nothing until
+ * its models are known, and nothing it no longer offers: a chat must not fail
+ * to start over a model that was taken away.
+ */
+export function withAgentDefaults(defaults: ChatDefaults, harness: string, picked: TurnSettings, models: readonly ChatModel[] | null | undefined): TurnSettings {
+	const own = defaults.agents?.[harness];
+	if (!own || !models) return picked;
+	const out: TurnSettings = { ...picked };
+	if (!("model" in picked) && models.some((m) => m.id === own.model)) out.model = own.model;
+	const running = out.model ? models.find((m) => m.id === out.model) : models.find((m) => m.default);
+	if (!("reasoningEffort" in picked) && own.effort && running?.efforts?.includes(own.effort)) out.reasoningEffort = own.effort;
+	return out;
 }
 
 /**
@@ -165,29 +231,30 @@ export const MODES_WAIT_MS = 2500;
  * modes could not be checked: the read failed, the wait ran out, or the agent
  * reported none. Only worth saying when a default is set.
  */
-export function defaultSkipped(defaults: ChatDefaults, offered: PermissionModeChoice[] | null | undefined, answered: boolean): boolean {
-	if (isBuiltIn(defaults) || !answered) return false;
+export function defaultSkipped(defaults: ChatDefaults, offered: PermissionModeChoice[] | null | undefined, answered: boolean, harness?: string): boolean {
+	if (isBuiltIn(defaults, harness) || !answered) return false;
 	return !offered || offered.length === 0;
 }
 
 /**
  * The settings for a chat started in one go (not from the composer): the
- * default mode, fitted to the agent's modes from `readModes`, waiting at most
- * `waitMs` for them; without them, none.
+ * defaults, fitted to what the agent offers from `readCatalog`, waiting at
+ * most `waitMs` for it; without it, none.
  */
 export async function defaultSettingsFor(
 	defaults: ChatDefaults,
-	readModes: () => Promise<PermissionModeChoice[] | null>,
+	harness: string,
+	readCatalog: () => Promise<Pick<ModelsResponse, "models" | "permissionModes"> | null>,
 	waitMs = MODES_WAIT_MS,
 ): Promise<TurnSettings> {
-	if (isBuiltIn(defaults)) return {};
+	if (isBuiltIn(defaults, harness)) return {};
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timeout = new Promise<null>((resolve) => {
 		timer = setTimeout(() => resolve(null), waitMs);
 	});
 	try {
-		const offered = await Promise.race([readModes().catch(() => null), timeout]);
-		return newChatSettings(defaults, {}, offered);
+		const catalog = await Promise.race([readCatalog().catch(() => null), timeout]);
+		return newChatSettings(defaults, withAgentDefaults(defaults, harness, {}, catalog?.models), catalog?.permissionModes);
 	} finally {
 		clearTimeout(timer);
 	}

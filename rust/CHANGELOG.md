@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.52.0](https://github.com/alexemilberg/orc/compare/orc-v0.51.1...orc-v0.52.0) (2027-01-01)
+
+
+### Features
+
+* add more settings and redesign the settings page ([aa698cc](https://github.com/alexemilberg/orc/commit/aa698cca2e5f70c8494df512fc493a0830a6d1f7))
+
+## [0.51.1](https://github.com/alexemilberg/orc/compare/orc-v0.51.0...orc-v0.51.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **desktop-rune:** show the focus border on a chat's message box ([06e1a9d](https://github.com/alexemilberg/orc/commit/06e1a9d97ed8ca0affa7127f634e2650873d2d07))
+
+## [0.51.0](https://github.com/alexemilberg/orc/compare/orc-v0.50.0...orc-v0.51.0) (2027-01-01)
+
+
+### Features
+
+* add tabs on the message box for plan, files, PRs and running work ([57476bb](https://github.com/alexemilberg/orc/commit/57476bb95ba4045707eda31f4b6478aea112d0cc))
+* **daemon:** list a chat's background work with its conversation ([391272b](https://github.com/alexemilberg/orc/commit/391272be4017c55d6f233b2e0daf32ec4c6cebbf))
+* **desktop-rune:** add tabs on the message box for plan, files, PRs and running work ([e44d6f9](https://github.com/alexemilberg/orc/commit/e44d6f901e8e4f7206716c85f7def25075ab53b0))
+* **desktop:** add tabs on the message box for plan, files, PRs and running work ([2385aa3](https://github.com/alexemilberg/orc/commit/2385aa3da40faa8e466850ef76ae8c6fcbb9745c))
+
 ## [0.50.0](https://github.com/alexemilberg/orc/compare/orc-v0.49.2...orc-v0.50.0) (2027-01-01)
 
 

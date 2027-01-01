@@ -347,6 +347,15 @@ const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE sessions ADD COLUMN effort TEXT NOT NULL DEFAULT '';
     "#,
+    // 25: what the user set for the daemon (one row) and for each project,
+    // as JSON objects.
+    r#"
+    CREATE TABLE daemon_settings (
+        id        INTEGER PRIMARY KEY CHECK (id = 1),
+        settings  TEXT NOT NULL
+    );
+    ALTER TABLE projects ADD COLUMN settings TEXT NOT NULL DEFAULT '{}';
+    "#,
 ];
 
 /// The schema version this build writes.

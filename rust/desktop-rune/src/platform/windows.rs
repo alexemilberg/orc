@@ -8,7 +8,7 @@ use std::time::Duration;
 use rune::{SharedWindowSpec, Titlebar, Tx, WindowHandle, WindowPlacement, el};
 use serde::{Deserialize, Serialize};
 
-use super::{closing, connections, notifier, open_in, region, tray, update};
+use super::{closing, connections, login, notifier, open_in, region, tray, update};
 use crate::app::{App, MAIN_WINDOW};
 use crate::prefs::Prefs;
 use crate::shell;
@@ -92,6 +92,8 @@ pub fn run(app: rune::App<App>) {
         rune::set_app_id(super::app_id());
     }
     let prefs = Prefs::open();
+    // Started with the computer, orc waits in the tray if that is where closing leaves it.
+    let hidden = !headless && login::started_at_login() && closing::saved_action(&prefs) == closing::CloseAction::Tray;
     let saved: Option<Place> = prefs.get(PLACEMENT);
     let app = app.pipeline_cache(false).resize_sync(rune::ResizeSync::On).titlebar(frame()).on_focus(on_focus).on_placement(on_placement);
     let app = app.keep_running().on_close_request(closing::on_close_request).on_close(on_main_closed);
@@ -100,6 +102,8 @@ pub fn run(app: rune::App<App>) {
         show_main(app);
         true
     });
+    let app = if login::started_at_login() { app.args(login::other_args()) } else { app };
+    let app = if hidden { app.windowless() } else { app };
     let app = match saved {
         Some(place) => app.window_placement(place.placement()),
         None => app,
@@ -109,23 +113,34 @@ pub fn run(app: rune::App<App>) {
     if !headless {
         notifier::desktop::register(&handle);
     }
-    let mut started = false;
-    app.init(move || App::new(handle, prefs))
-        .on_ready(move |_| {
-            // Called again if the window is recreated.
-            if !std::mem::replace(&mut started, true) {
-                ready.update(|app, _| {
-                    connections::start(app);
-                    open_in::scan(app);
-                    if !rune::is_headless() {
-                        tray::create(app);
-                        update::start(app);
-                    }
-                });
+    if hidden {
+        // No window gets ready.
+        handle.update(|app: &mut App, _| {
+            app.focused = false;
+            app.platform.windows.main_open = false;
+            start(app);
+            if app.platform.tray.is_none() {
+                show_main(app);
             }
-        })
+        });
+    }
+    app.init(move || App::new(handle, prefs))
+        .on_ready(move |_| ready.update(|app, _| start(app)))
         .settle_ready(Duration::from_secs(5), |app| app.data.settled())
         .run();
+}
+
+/// The first window is ready, or none is wanted yet. Called again when the window is made again.
+fn start(app: &mut App) {
+    if std::mem::replace(&mut app.platform.started, true) {
+        return;
+    }
+    connections::start(app);
+    open_in::scan(app);
+    if !rune::is_headless() {
+        tray::create(app);
+        update::start(app);
+    }
 }
 
 /// One orc runs per home folder; a second start brings the first one's window forward.

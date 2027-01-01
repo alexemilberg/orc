@@ -92,6 +92,11 @@ impl State {
     }
 }
 
+/// The choice in force before the app runs.
+pub fn saved_action(prefs: &Prefs) -> CloseAction {
+    action_in_force(prefs.get(ACTION), cfg!(target_os = "linux"))
+}
+
 /// The choice, and whether there is a tray icon to keep running in.
 pub fn close_action(app: &App) -> (CloseAction, bool) {
     (action_in_force(app.platform.closing.chosen, cfg!(target_os = "linux")), app.platform.tray.is_some())

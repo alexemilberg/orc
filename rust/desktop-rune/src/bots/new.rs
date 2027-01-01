@@ -23,7 +23,8 @@ pub struct State {
     name: TextEdit,
     role: TextEdit,
     instructions: TextEdit,
-    run: Choice,
+    /// None until picked: the defaults.
+    run: Option<Choice>,
     creating: bool,
     error: Option<String>,
 }
@@ -35,7 +36,7 @@ impl Default for State {
             name: TextEdit::default(),
             role: TextEdit::default(),
             instructions: TextEdit::default(),
-            run: Choice { harness: "claude-code".into(), ..Choice::default() },
+            run: None,
             creating: false,
             error: None,
         }
@@ -52,6 +53,10 @@ fn daemon<'a>(app: &'a App) -> Option<&'a DaemonInfo> {
     let picked: Option<String> = app.prefs.get(DAEMON_KEY);
     let hosts: Vec<&'a DaemonInfo> = hosts(app);
     hosts.iter().find(|d| Some(&d.id) == picked.as_ref()).or(hosts.first()).copied()
+}
+
+fn run(app: &App, daemon: &str) -> Choice {
+    app.bots.new.run.clone().unwrap_or_else(|| composer::plain_choice(app, daemon, None))
 }
 
 pub fn page(app: &App, ui: &mut Ui) -> El {
@@ -80,9 +85,14 @@ pub fn page(app: &App, ui: &mut Ui) -> El {
         .child(fields::labelled(&t, "Job", role))
         .child(fields::labelled(&t, "Instructions (optional)", how));
     let id = daemon.map(|d| d.id.as_str()).unwrap_or_default();
-    let on: OnChoice = Rc::new(|app, choice, _| app.bots.new.run = choice);
-    let model = composer::plain_model_picker(app, ui, "new-bot-model", id, &s.run, on.clone());
-    let effort = composer::effort_picker(app, ui, "new-bot-effort", id, &s.run, on);
+    let run = run(app, id);
+    let (on_daemon, was) = (id.to_owned(), run.harness.clone());
+    // Another agent starts from its own defaults.
+    let on: OnChoice = Rc::new(move |app, choice, _| {
+        app.bots.new.run = Some(if choice.harness == was { choice } else { composer::plain_choice(app, &on_daemon, Some(&choice.harness)) });
+    });
+    let model = composer::plain_model_picker(app, ui, "new-bot-model", id, &run, on.clone());
+    let effort = composer::effort_picker(app, ui, "new-bot-effort", id, &run, on);
     let mut pickers = row().w_full().gap(4.0).center_y().child(model).child(effort);
     if daemon.is_none() || s.creating {
         pickers = pickers.inert().opacity(0.5);
@@ -165,9 +175,10 @@ fn lives_on(app: &App, ui: &mut Ui, now: &DaemonInfo) -> El {
         let id = d.id.clone();
         let pick = move |app: &mut App, _: &mut Tx| {
             app.prefs.set(DAEMON_KEY, &id);
-            // Another computer has its own models: start from its default.
-            let run = &mut app.bots.new.run;
-            *run = Choice { harness: std::mem::take(&mut run.harness), ..Choice::default() };
+            // Another computer has its own models: start from the defaults there.
+            if let Some(run) = app.bots.new.run.take() {
+                app.bots.new.run = Some(composer::plain_choice(app, &id, Some(&run.harness)));
+            }
         };
         menu = menu.item(ui::item(&d.label, pick).radio(d.id == now.id));
     }
@@ -176,6 +187,7 @@ fn lives_on(app: &App, ui: &mut Ui, now: &DaemonInfo) -> El {
 
 fn create(app: &mut App, _: &mut Tx) {
     let Some(daemon) = daemon(app).map(|d| d.id.clone()) else { return };
+    let run = run(app, &daemon);
     let s = &mut app.bots.new;
     if s.name.text.trim().is_empty() || s.creating {
         return;
@@ -183,7 +195,6 @@ fn create(app: &mut App, _: &mut Tx) {
     s.creating = true;
     s.error = None;
     let fields = json!({ "name": s.name.text, "role": s.role.text, "instructions": s.instructions.text, "color": s.look.color, "shape": s.look.shape });
-    let run = s.run.clone();
     app.spawn(
         move |api| api.create_bot(&daemon, fields, &run),
         |app, res, tx| {

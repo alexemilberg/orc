@@ -13,6 +13,7 @@ use crate::app::App;
 use crate::{bots, chat};
 use crate::icons;
 use crate::inspector;
+use crate::settings::SendKey;
 use crate::theme::RADIUS_LG;
 use crate::ui::{self, Ui, Variant, glyph, spinner};
 use crate::wire::{TurnSettings, daemon_of};
@@ -23,6 +24,13 @@ pub struct Message<'a> {
     pub placeholder: &'a str,
     /// Why it takes no message.
     pub disabled: Option<&'a str>,
+    pub over: Option<Over>,
+}
+
+/// Tabs that stand on the box, and over them what the open one shows.
+pub struct Over {
+    pub panel: Option<El>,
+    pub tabs: El,
 }
 
 /// Below this the column and its margins no longer fit: the box takes the pane's whole width, square and flush.
@@ -112,7 +120,7 @@ pub fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, m: Message) -> El {
         ui::icon_button(&icons::ARROW_UP, "Send")
             .variant(Variant::Primary)
             .lead(mark)
-            .help("Send (Enter)")
+            .help(format!("Send ({})", SendKey::of(&app.prefs).label()))
             .disabled(closed || !draft.is_some_and(|d| d.can_send()))
             .on_press(submit)
             .build(&t)
@@ -121,20 +129,25 @@ pub fn message_box(app: &App, cx: &mut Cx<App>, ui: &mut Ui, m: Message) -> El {
 
     let radius = if flush { 0.0 } else { RADIUS_LG };
     // The fill apart from the box, so that its corners ease and its size still follows the window at once.
+    // Behind the box rather than in it: Rune paints a box's focus ring under its children.
     let back = el().key("back").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.card).radius(radius).animated_changes().motion(CORNERS).frame_motion(Anim::INSTANT);
     let body = col()
         .w_full()
         .gap(4.0)
         .padding(8.0)
         .radius(radius)
-        .child(back)
         .children(attachments::tiles(app, ui, &key))
         .child(text)
         .child(row().w_full().h(28.0).gap(8.0).center_y().justify_between().child(left).child(right));
+    let field = col().w_full().child(back).child(editor::frame(app, ui, &key, closed || sending, body));
     let (side, above) = if flush { (0.0, 0.0) } else { (24.0, 12.0) };
     let beside = |key: &str| el().key(key).animated_changes().animated_width(side, SETTLE);
     let space = |key: &str| el().key(key).animated_changes().animated_height(above, SETTLE);
-    let mut middle = col().grow(1.0).shrink().min_w(0.0).child(space("above")).child(editor::frame(app, ui, &key, closed || sending, body));
+    let mut middle = col().grow(1.0).shrink().min_w(0.0).child(space("above"));
+    if let Some(Over { panel, tabs }) = m.over {
+        middle = middle.children(panel.map(|p| p.fill(t.card).corners([radius, radius, 0.0, 0.0]))).child(tabs);
+    }
+    middle = middle.child(field);
     if let Some(e) = editor::error(app, ui, &key) {
         middle = middle.child(if flush { row().w_full().px(14.0).py(8.0).child(e) } else { row().w_full().pt(6.0).child(e) });
     }

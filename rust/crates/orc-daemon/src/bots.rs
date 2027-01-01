@@ -37,14 +37,13 @@ use crate::agent::{self, Harness};
 use crate::attachments::Outgoing;
 use crate::chat::new_id;
 use crate::envelope::ApiError;
+use crate::preferences;
 use crate::projects::MAX_DISPLAY_NAME_LEN;
 use crate::sent;
 use crate::sessions::{
     Kind, NewSession, SendInput, Sessions, activity_view, session_view, unknown_harness,
 };
 
-/// How many tasks a bot can have under way at once.
-pub const MAX_RUNNING_TASKS: i64 = 3;
 /// How often a task is taken up again after the daemon restarted.
 const MAX_RESUMES: i64 = 3;
 const MAX_ROLE: usize = 200;
@@ -541,16 +540,19 @@ impl Bots {
 
     async fn check_room(&self, bot: &str) -> Result<(), ApiError> {
         let id = bot.to_string();
-        let running = self
+        let (running, most) = self
             .store
-            .read(move |c| store::running_tasks(c, &id))
+            .read(move |c| {
+                let most = preferences::read_daemon(c)?.max_bot_tasks;
+                Ok((store::running_tasks(c, &id)?, most))
+            })
             .await
             .map_err(internal)?;
-        if running >= MAX_RUNNING_TASKS {
+        if running >= most {
             return Err(ApiError::conflict(
                 "TOO_MANY_TASKS",
                 format!(
-                    "{MAX_RUNNING_TASKS} tasks are already running, the most at once. \
+                    "{most} tasks are already running, the most at once. \
                      Wait for one to finish, or stop one."
                 ),
             ));
@@ -629,7 +631,9 @@ impl Bots {
                 let last = store::get_task(c, &last)?;
                 Ok(if last.is_some_and(|t| t.state == task_state::RUNNING) {
                     Some("The previous run is still working.")
-                } else if store::running_tasks(c, &bot)? >= MAX_RUNNING_TASKS {
+                } else if store::running_tasks(c, &bot)?
+                    >= preferences::read_daemon(c)?.max_bot_tasks
+                {
                     Some("The bot was already working on as many tasks as it can.")
                 } else {
                     None

@@ -7,7 +7,7 @@ import type { ConnectionChange, ConnectionsView, DaemonState } from "../../share
 import { ENV_DAEMON, LOCAL_DAEMON, MAX_SERVER_NAME } from "../../shared/daemon-ids";
 import { getBridge } from "../bridge";
 import { useDaemons } from "../hooks";
-import { SettingsGroup, SettingsRow } from "./SettingsDialog";
+import { SettingsGroup, SettingsRow } from "./SettingsRows";
 
 /** One line on a daemon's connection now. */
 export function connectionSummary(state: DaemonState): string {

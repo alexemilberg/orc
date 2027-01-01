@@ -1,4 +1,5 @@
-import type { OrcBridge, ChangeEvent, CloneEvent, ConnectionsView, DaemonInfo, DaemonRequest, DaemonResponse, DaemonState, Project, UpdatePhase, UpdateState } from "../shared/bridge";
+import type { AppSettings } from "../shared/app-settings";
+import type { OrcBridge, ChangeEvent, CloneEvent, ConnectionsView, DaemonSettings, ProjectSettings, DaemonInfo, DaemonRequest, DaemonResponse, DaemonState, Project, UpdatePhase, UpdateState } from "../shared/bridge";
 import { LOCAL_DAEMON } from "../shared/daemon-ids";
 import { chatWindowQuery } from "../shared/chat-window";
 import { DEFAULT_NOTIFICATIONS } from "../shared/notifications";
@@ -22,6 +23,8 @@ export function getBridge(): OrcBridge {
 	if (import.meta.env.DEV) return (preview ??= previewBridge());
 	throw new Error("The desktop bridge is missing.");
 }
+
+const NO_PROJECT_SETTINGS: ProjectSettings = { baseBranch: "", agent: "", setupCommand: "", copyFiles: [] };
 
 let preview: OrcBridge | undefined;
 
@@ -63,6 +66,7 @@ function previewBridge(): OrcBridge {
 			const event: ChangeEvent = { daemonId, seq: ++seq, projectId, sessionId, type, payload: { projectId, sessionId }, createdAt: new Date().toISOString() };
 			setTimeout(() => listeners.forEach((l) => l(event)), 50);
 		};
+		let settings: DaemonSettings = { endAfterMinutes: 720, branchPrefix: "orchestrator", maxBotTasks: 3 };
 		const projects = new Map<string, Project>();
 		for (const [id, repo, defaultBranch, folderMissing = false] of seeds) {
 			projects.set(id, { id, name: id, kind: "single_repo", path: `/home/me/code/${id}`, repo, defaultBranch, folderMissing, agent: "claude-code" });
@@ -136,12 +140,16 @@ function previewBridge(): OrcBridge {
 			}
 			if (req.path === "/api/v1/projects/clone/cleanup") return reply(204, null);
 			if (req.path === "/api/v1/daemon") {
-				return reply(200, { service: "orcd", version: "0.1.0", pid: 4242, startedAt: new Date().toISOString(), home, dataDir: `${home}/data`, features: ["firstMessageAttachments", "bots", "botHarness"] });
+				return reply(200, { service: "orcd", version: "0.1.0", pid: 4242, startedAt: new Date().toISOString(), home, dataDir: `${home}/data`, features: ["firstMessageAttachments", "bots", "botHarness", "settings"] });
+			}
+			if (req.path === "/api/v1/settings") {
+				if (req.method === "PATCH") settings = { ...settings, ...(req.body as Partial<DaemonSettings>) };
+				return reply(200, { settings });
 			}
 			if (req.path === "/api/v1/projects" && req.method === "GET") {
 				const list = [...projects.values()]
 					.sort((a, b) => a.id.localeCompare(b.id))
-					.map(({ id, name, path, kind, folderMissing }) => ({ id, name, path, kind, folderMissing, sessionPrefix: id.slice(0, 12) }));
+					.map(({ id, name, path, kind, folderMissing, settings: own }) => ({ id, name, path, kind, folderMissing, sessionPrefix: id.slice(0, 12), ...(own?.agent ? { defaultAgent: own.agent } : {}) }));
 				return reply(200, { projects: list });
 			}
 			if (req.path === "/api/v1/projects" && req.method === "POST") {
@@ -176,7 +184,17 @@ function previewBridge(): OrcBridge {
 				emit("project_removed", id);
 				return reply(200, { projectId: id, removedStorageDir: false });
 			}
-			return reply(200, { status: "ok", project });
+			if (req.method === "PATCH") {
+				const change = (req.body as { settings: Partial<ProjectSettings> }).settings;
+				// A branch of "nope" shows the refusal.
+				if (change.baseBranch === "nope") return reply(400, { error: "bad_request", code: "BRANCH_NOT_FOUND", message: "The repository has no branch nope." });
+				const own = { ...NO_PROJECT_SETTINGS, ...project.settings, ...change };
+				const next = { ...project, settings: own, agent: own.agent || "claude-code" };
+				projects.set(id, next);
+				emit("project_updated", id);
+				return reply(200, { project: next });
+			}
+			return reply(200, { status: "ok", project: { ...project, settings: { ...NO_PROJECT_SETTINGS, ...project.settings } } });
 		};
 	};
 
@@ -227,6 +245,7 @@ function previewBridge(): OrcBridge {
 		idle: { phase: "idle" },
 		checking: { phase: "checking" },
 		downloading: { phase: "downloading", version: "0.3.0", percent: 42 },
+		available: { phase: "available", version: "0.3.0" },
 		ready: { phase: "ready", version: "0.3.0" },
 		error: { phase: "error", message: "GitHub answered 503 for the release list" },
 		unsupported: { phase: "unsupported" },
@@ -239,6 +258,7 @@ function previewBridge(): OrcBridge {
 	};
 
 	let notifications = DEFAULT_NOTIFICATIONS;
+	let appSettings: AppSettings = { zoom: 100, autoUpdate: true, startAtLogin: false };
 
 	return {
 		getNotificationSettings: async () => notifications,
@@ -253,7 +273,7 @@ function previewBridge(): OrcBridge {
 			return () => updateListeners.delete(listener);
 		},
 		checkForUpdates: async () => {
-			if (update.phase === "unsupported" || update.phase === "downloading" || update.phase === "ready") return;
+			if (update.phase === "unsupported" || update.phase === "available" || update.phase === "downloading" || update.phase === "ready") return;
 			setUpdate({ phase: "checking" });
 			await new Promise((resolve) => setTimeout(resolve, 900));
 			for (let percent = 0; percent <= 100; percent += 20) {
@@ -262,6 +282,9 @@ function previewBridge(): OrcBridge {
 			}
 			setUpdate({ phase: "ready", version: "0.3.0" });
 		},
+		downloadUpdate: async () => setUpdate({ phase: "ready", version: "0.3.0" }),
+		getAppSettings: async () => appSettings,
+		updateAppSettings: async (change) => (appSettings = { ...appSettings, ...change }),
 		installUpdate: async () => false,
 		setWindowTheme: async () => {},
 		getDaemons: async () => daemons,

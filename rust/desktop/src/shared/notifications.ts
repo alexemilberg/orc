@@ -6,9 +6,11 @@ export interface NotificationSettings {
 	needsInput: boolean;
 	/** A chat's work ended: finished or failed. */
 	finished: boolean;
+	/** They make the system's notification sound. */
+	sound: boolean;
 }
 
-export const DEFAULT_NOTIFICATIONS: NotificationSettings = { needsInput: true, finished: true };
+export const DEFAULT_NOTIFICATIONS: NotificationSettings = { needsInput: true, finished: true, sound: true };
 
 /** The settings from a file or the renderer; anything missing or malformed stays as in `base`. */
 export function parseNotificationSettings(raw: unknown, base = DEFAULT_NOTIFICATIONS): NotificationSettings {
@@ -17,7 +19,7 @@ export function parseNotificationSettings(raw: unknown, base = DEFAULT_NOTIFICAT
 		const chosen = value[key];
 		return typeof chosen === "boolean" ? chosen : base[key];
 	};
-	return { needsInput: read("needsInput"), finished: read("finished") };
+	return { needsInput: read("needsInput"), finished: read("finished"), sound: read("sound") };
 }
 
 /** A chat to show in the main window. Ids are qualified; a plain chat's `projectId` is empty. */

@@ -1,5 +1,6 @@
 import type {
 	AgentAccount,
+	DaemonSettings,
 	ApiErrorBody,
 	ConversationSkillsResponse,
 	DirListing,
@@ -9,6 +10,7 @@ import type {
 	MessageFile,
 	ModelsResponse,
 	Project,
+	ProjectSettings,
 	ProjectSummary,
 	QuestionAnswers,
 	SessionPullRequests,
@@ -159,6 +161,14 @@ export const api = {
 		const { daemonId, id } = target(qualified);
 		return call<{ projectId: string; removedStorageDir: boolean }>(daemonId, "DELETE", projectPath(id));
 	},
+	/** Changes the given settings; answers with the whole project. */
+	updateProjectSettings: async (qualified: string, settings: Partial<ProjectSettings>) => {
+		const { daemonId, id } = target(qualified);
+		return map(await call<{ project: Project }>(daemonId, "PATCH", projectPath(id), { settings }), (d) => ({ project: qualifyProject(daemonId, d.project) }));
+	},
+	/** A daemon older than these answers 404. */
+	getDaemonSettings: (daemonId: string) => call<{ settings: DaemonSettings }>(daemonId, "GET", "/api/v1/settings"),
+	updateDaemonSettings: (daemonId: string, change: Partial<DaemonSettings>) => call<{ settings: DaemonSettings }>(daemonId, "PATCH", "/api/v1/settings", change),
 	/** `GET /api/v1/daemon`. */
 	getDaemonDetails: (daemonId: string) => call<DaemonDetails>(daemonId, "GET", "/api/v1/daemon"),
 
@@ -202,7 +212,7 @@ export const api = {
 	/** Marks the chat done (`true`) or reopens it. */
 	setDone: async (id: string, done: boolean) =>
 		map(await onSession<{ session: SessionView }>(id, done ? "POST" : "DELETE", "/done"), (d) => ({ session: qualifySession(target(id).daemonId, d.session) })),
-	/** Marks the chat done (`true`): the daemon ends it and cleans up its worktree 12 hours later. `false` takes that back. */
+	/** Marks the chat done (`true`): the daemon ends it and cleans up its worktree after the time in its settings. `false` takes that back. */
 	setFinished: async (id: string, finished: boolean) =>
 		map(await onSession<{ session: SessionView }>(id, finished ? "POST" : "DELETE", "/finish"), (d) => ({ session: qualifySession(target(id).daemonId, d.session) })),
 	endSession: (id: string) => onSession<{ ok: boolean; sessionId: string }>(id, "DELETE", ""),

@@ -7,7 +7,7 @@ use rune_kit::{Placement, TextInput};
 
 use crate::app::App;
 use crate::icons;
-use crate::theme::{BODY, CONTROL, RADIUS, Theme, weight};
+use crate::theme::{BODY, CONTROL, LABEL, RADIUS, RADIUS_LG, Theme, weight};
 use crate::ui::{self, Ui, glyph, label};
 
 /// Draws a dialog whose body has menus of its own: they go over it, not under.
@@ -130,6 +130,8 @@ pub struct Field<'a> {
     pub placeholder: &'a str,
     pub mono: bool,
     pub secret: bool,
+    /// Smaller text.
+    pub small: bool,
     pub disabled: bool,
     pub height: f32,
     pub max_len: Option<usize>,
@@ -137,17 +139,18 @@ pub struct Field<'a> {
 
 impl Default for Field<'_> {
     fn default() -> Self {
-        Self { key: "", label: "", placeholder: "", mono: false, secret: false, disabled: false, height: 32.0, max_len: None }
+        Self { key: "", label: "", placeholder: "", mono: false, secret: false, small: false, disabled: false, height: 32.0, max_len: None }
     }
 }
 
 impl Field<'_> {
     pub fn show(self, t: &Theme, edit: &TextEdit, at: fn(&mut App) -> &mut TextEdit, submit: fn(&mut App, &mut Tx)) -> El {
+        let font = if self.small { LABEL } else { BODY };
         let mut input = TextInput::new(edit)
             .plain()
             .width(None)
             .height(self.height)
-            .text_style(if self.mono { BODY.mono() } else { BODY })
+            .text_style(if self.mono { font.mono() } else { font })
             .label(self.label)
             .placeholder(self.placeholder)
             .disabled(self.disabled)
@@ -185,19 +188,19 @@ pub fn field_kit(t: &Theme) -> rune_kit::Kit {
 
 // ── Settings rows (SettingsGroup and SettingsRow in SettingsDialog.tsx) ──
 
-const ROW_LABEL: TextStyle = TextStyle { line_height: 20.0, ..BODY };
+pub const ROW_LABEL: TextStyle = TextStyle { line_height: 20.0, ..CONTROL };
 
 /// A card of rows with hairlines between, under an optional title.
 pub fn group(t: &Theme, title: Option<&str>, rows: Vec<El>) -> El {
     let line = if t.dark { t.text.alpha(0.05) } else { t.border };
-    let mut card = col().w_full().radius(RADIUS).fill(t.card).py(4.0);
+    let mut card = col().w_full().radius(RADIUS_LG).fill(t.card).py(4.0);
     for (i, r) in rows.into_iter().enumerate() {
         if i > 0 {
             card = card.child(el().w_full().h(1.0).fill(line));
         }
         card = card.child(r);
     }
-    let mut out = col().w_full().max_w(768.0).gap(12.0);
+    let mut out = col().w_full().gap(10.0);
     if let Some(title) = title {
         out = out.child(col().px(16.0).child(label(title, weight(ROW_LABEL, 500.0), t.text).role("heading")));
     }
@@ -218,7 +221,18 @@ pub fn setting(t: &Theme, narrow: bool, name: &str, description: Option<El>, con
 
 /// The muted line under a setting's name.
 pub fn hint(s: impl Into<String>, color: Color) -> El {
-    label(s, CONTROL, color).wrap()
+    label(s, LABEL, color).wrap()
+}
+
+/// Which of several things (a computer, a project) the groups under it are about.
+pub fn scope(t: &Theme, name: &str, pick: El) -> El {
+    let name = label(name, weight(ROW_LABEL, 500.0), t.text).role("heading").grow(1.0);
+    row().w_full().px(16.0).gap(12.0).center_y().child(name).child(row().shrink().child(pick))
+}
+
+/// What went wrong, under the group it happened in.
+pub fn error_line(t: &Theme, message: &str) -> El {
+    col().w_full().px(16.0).mt(-16.0).child(problem(t, message, None))
 }
 
 /// What went wrong with the choice above it, and a detail.

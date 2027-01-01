@@ -44,8 +44,12 @@ macro_rules! wire {
 }
 
 wire! {
-    ProjectSummary { id: String, name: String, path: String, kind: String, session_prefix: String, folder_missing: bool, }
-    Project { id: String, name: String, kind: String, path: String, repo: String, default_branch: String, folder_missing: bool, agent: String, }
+    ProjectSummary { id: String, name: String, path: String, kind: String, session_prefix: String, folder_missing: bool, /** The agent its chats start with; empty for the app's own default. */ default_agent: String, }
+    Project { id: String, name: String, kind: String, path: String, repo: String, default_branch: String, folder_missing: bool, agent: String, /** None from a daemon too old to have them. */ settings: Option<ProjectSettings>, }
+    /// What a project's new chats start from, and what their worktrees need. Empty is the default.
+    ProjectSettings { base_branch: String, agent: String, setup_command: String, copy_files: Vec<String>, }
+    /// What a daemon does with all its chats (`GET /api/v1/settings`).
+    DaemonSettings { end_after_minutes: u32, branch_prefix: String, max_bot_tasks: u32, }
     Activity0 { state: String, last_activity_at: String, }
     BaseRef { #[serde(rename = "ref")] name: String, sha: String, }
     Workspace { kind: String, path: Option<String>, base: Option<BaseRef>, state: String, note: Option<String>, bot_id: Option<String>, }
@@ -95,10 +99,13 @@ wire! {
         #[serde(skip_serializing_if = "Option::is_none")] plan_mode: Option<bool>,
     }
     Usage { context_used: u64, context_window: u64, }
+    /// What goes on after the step that started it. `kind`: `shell`, `agent` or `other`.
+    BackgroundTask { id: String, kind: String, description: String, command: Option<String>, tool_call_id: Option<String>, started_at: String, }
     /// `controller`: `connecting`, `ready`, `busy`, `hibernated` or `stopped`.
     Conversation {
         conversation_id: String, session_id: String, controller: String, title: String, latest_sequence: i64,
         turns: Vec<Turn>, messages: Vec<Message>, activities: Vec<Activity>, settings: Option<TurnSettings>, usage: Option<Usage>,
+        background: Vec<BackgroundTask>,
     }
     ChatModel { id: String, display_name: String, description: Option<String>, default: bool, efforts: Option<Vec<String>>, default_effort: Option<String>, }
     PermissionModeChoice { approval_mode: String, plan_mode: bool, name: String, description: Option<String>, }
