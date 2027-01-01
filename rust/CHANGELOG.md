@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.53.1](https://github.com/alexemilberg/orc/compare/orc-v0.53.0...orc-v0.53.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **desktop-rune:** show a chat's message box filled as it opens ([e925de7](https://github.com/alexemilberg/orc/commit/e925de75c3c50c5d81918f42c53e3a5839194bd4))
+* **desktop-rune:** show a chat's message box filled as it opens ([aa6b3e5](https://github.com/alexemilberg/orc/commit/aa6b3e549755d6696c8d963bdce26429b9424f8d))
+
 ## [0.53.0](https://github.com/alexemilberg/orc/compare/orc-v0.52.0...orc-v0.53.0) (2027-01-01)
 
 
