@@ -5,8 +5,9 @@ import type { TurnSettings } from "../../shared/bridge";
 import { useModelsState } from "../hooks";
 import { daemonOf } from "../../shared/daemon-ids";
 import { api } from "../lib/api";
-import { MODES_WAIT_MS, defaultSkipped, isBuiltIn, newChatSettings, useChatDefaults } from "../lib/chat-defaults";
+import { MODES_WAIT_MS, defaultSkipped, firstHarness, isBuiltIn, newChatSettings, useChatDefaults, withAgentDefaults } from "../lib/chat-defaults";
 import { harnessName, startSettings } from "../lib/composer-settings";
+import { newLineLabel, sendKeyLabel, sends, useSendKey } from "../lib/send-key";
 import { useAttachments } from "./Attachments";
 import { AgentModelPicker, EffortPicker, PermissionPicker, PlanPill } from "./ComposerSettings";
 import { useSlashMenu } from "./SlashCommandMenu";
@@ -19,6 +20,7 @@ import { useSlashMenu } from "./SlashCommandMenu";
  */
 export function NewChatComposer({
 	projectId,
+	projectAgent,
 	disabled = false,
 	catalogKey,
 	initialPrompt = "",
@@ -30,6 +32,8 @@ export function NewChatComposer({
 	/** `card` on a page; `command` inside the Cmd+K surface (the new-chat dialog). */
 	variant?: "card" | "command";
 	projectId: string;
+	/** The agent set for the project, if any. */
+	projectAgent?: string;
 	disabled?: boolean;
 	catalogKey: string;
 	initialPrompt?: string;
@@ -40,8 +44,12 @@ export function NewChatComposer({
 	const [prompt, setPrompt] = useState(initialPrompt);
 	const [starting, setStarting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const sendKey = useSendKey();
 	const attachments = useAttachments({ disabled, sending: starting, onAdd: () => setError(null) });
-	const [harness, setHarness] = useState("claude-code");
+	const defaults = useChatDefaults();
+	// Until an agent is picked: the project's, else the default one (Settings).
+	const [pickedHarness, setHarness] = useState<string | null>(null);
+	const harness = pickedHarness ?? firstHarness(defaults, projectAgent);
 	// What was picked for this chat; the rest comes from the default conversation mode (Settings → Chats).
 	const [picked, setPicked] = useState<TurnSettings>({});
 	// Another project may be on another daemon, with other modes: its chat starts from the defaults.
@@ -52,19 +60,18 @@ export function NewChatComposer({
 	}
 	// The project's daemon: the chat runs where the project is. Only this agent's catalog, never the last one's.
 	const { catalog, settled } = useModelsState({ daemonId: daemonOf(projectId), agent: harness }, catalogKey, true);
-	const defaults = useChatDefaults();
 	// With a default mode set, wait a moment for the agent's choices before starting, so the chat starts in it.
 	// A slow or failed read starts the chat without it after a while rather than never.
 	const source = `${projectId}\n${harness}`;
 	const [gaveUpOn, setGaveUpOn] = useState<string | null>(null);
-	const pending = !isBuiltIn(defaults) && !settled && gaveUpOn !== source;
+	const pending = !isBuiltIn(defaults, harness) && !settled && gaveUpOn !== source;
 	useEffect(() => {
 		if (!pending) return;
 		const timer = setTimeout(() => setGaveUpOn(source), MODES_WAIT_MS);
 		return () => clearTimeout(timer);
 	}, [pending, source]);
 	// Fitted to the agent's own modes only; until they arrive, picks go as made.
-	const settings = newChatSettings(defaults, picked, catalog?.permissionModes);
+	const settings = newChatSettings(defaults, withAgentDefaults(defaults, harness, picked, catalog?.models), catalog?.permissionModes);
 	// While waiting the pickers are held: show the default they are waiting to apply, not "Ask for approval".
 	const shown: TurnSettings = pending
 		? {
@@ -74,8 +81,8 @@ export function NewChatComposer({
 			}
 		: settings;
 	// Say so when the default cannot be applied, rather than start without it silently.
-	const skipped = defaultSkipped(defaults, catalog?.permissionModes, settled || gaveUpOn === source);
-	const skipNote = skipped ? `Couldn't check ${harnessName(harness)}'s modes, so this chat starts without your default mode.` : null;
+	const skipped = defaultSkipped(defaults, catalog?.permissionModes, settled || gaveUpOn === source, harness);
+	const skipNote = skipped ? `Couldn't check what ${harnessName(harness)} offers, so this chat starts without your defaults.` : null;
 	// Enter or Start while waiting: start as soon as the wait is over.
 	const [queued, setQueued] = useState(false);
 	const changeSettings = (change: TurnSettings) => setPicked((s) => ({ ...s, ...change }));
@@ -154,7 +161,7 @@ export function NewChatComposer({
 			onPaste={attachments.onPaste}
 			onKeyDown={(e) => {
 				if (slash.onKeyDown(e)) return;
-				if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+				if (sends(e, e.nativeEvent.isComposing, sendKey)) {
 					e.preventDefault();
 					void start();
 				}
@@ -203,7 +210,7 @@ export function NewChatComposer({
 					</p>
 				) : null}
 				<div className="flex items-center gap-3 border-t border-border px-(--size-command-pad-x) py-1.5 text-caption text-(--color-text-command-muted)">
-					<span className="flex-1">Enter to start · Shift+Enter for a new line · Esc to close</span>
+					<span className="flex-1">{sendKeyLabel(sendKey)} to start · {newLineLabel(sendKey)} for a new line · Esc to close</span>
 					<span>Each chat works on its own branch</span>
 				</div>
 			</>

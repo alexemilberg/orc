@@ -6,7 +6,7 @@ import { resolveMode, useThemeSettings } from "../lib/theme";
 import { THEMES, type ThemeStyle } from "../lib/theme-palettes";
 import { ThemeSwatch } from "./AppearanceMenu";
 import { DiffLines } from "./DiffLines";
-import { SettingsGroup, SettingsRow } from "./SettingsDialog";
+import { SettingsGroup, SettingsRow } from "./SettingsRows";
 
 /** Stands for "no choice" in the selects. */
 const APP = "";

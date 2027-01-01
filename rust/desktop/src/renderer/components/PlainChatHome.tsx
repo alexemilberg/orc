@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 import type { TurnSettings } from "../../shared/bridge";
 import { useModelsState, type Daemons } from "../hooks";
 import { api } from "../lib/api";
+import { firstPlainHarness, useChatDefaults, withAgentDefaults } from "../lib/chat-defaults";
+import { sendKeyLabel, sends, useSendKey } from "../lib/send-key";
 import { plainChatName, startSettings } from "../lib/composer-settings";
 import { useAttachments } from "./Attachments";
 import { AgentModelPicker, EffortPicker } from "./ComposerSettings";
@@ -41,13 +43,17 @@ export function PlainChatHome({ daemons, onStarted }: { daemons: Daemons; onStar
 	// The computer picked last, while it is up; else the first one that is.
 	const daemonId = ready.find((d) => d.id === picked)?.id ?? ready[0]?.id ?? null;
 	const [prompt, setPrompt] = useState("");
-	const [harness, setHarness] = useState("claude-code");
-	const [settings, setSettings] = useState<TurnSettings>({});
+	const defaults = useChatDefaults();
+	const sendKey = useSendKey();
+	const [pickedHarness, setHarness] = useState<string | null>(null);
+	const harness = pickedHarness ?? firstPlainHarness(defaults);
+	const [pickedSettings, setSettings] = useState<TurnSettings>({});
 	const [starting, setStarting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const attachments = useAttachments({ disabled: !daemonId, sending: starting, onAdd: () => setError(null) });
 	const shownError = error ?? attachments.error;
 	const { catalog } = useModelsState({ daemonId: daemonId ?? "", agent: harness }, daemonId ?? "", daemonId !== null);
+	const settings = withAgentDefaults(defaults, harness, pickedSettings, catalog?.models);
 	const area = useRef<HTMLTextAreaElement>(null);
 	useEffect(() => area.current?.focus(), []);
 	// Another computer or agent has its own models: start from its default.
@@ -87,7 +93,7 @@ export function PlainChatHome({ daemons, onStarted }: { daemons: Daemons; onStar
 						readOnly={starting}
 						onChange={(e) => setPrompt(e.target.value)}
 						onKeyDown={(e) => {
-							if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+							if (sends(e, e.nativeEvent.isComposing, sendKey)) {
 								e.preventDefault();
 								void start();
 							}
@@ -116,7 +122,7 @@ export function PlainChatHome({ daemons, onStarted }: { daemons: Daemons; onStar
 									}}
 								/>
 							) : null}
-							<Button size="icon-sm" aria-label="Start chat" title="Start chat (Enter)" onClick={() => void start()} disabled={(!prompt.trim() && attachments.empty) || attachments.adding || starting || !daemonId}>
+							<Button size="icon-sm" aria-label="Start chat" title={`Start chat (${sendKeyLabel(sendKey)})`} onClick={() => void start()} disabled={(!prompt.trim() && attachments.empty) || attachments.adding || starting || !daemonId}>
 								{starting ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}
 							</Button>
 						</div>

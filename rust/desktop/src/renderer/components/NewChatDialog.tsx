@@ -189,6 +189,7 @@ export function NewChatHost({
 					<NewChatComposer
 						key={`${req.seq}:${project.id}`}
 						projectId={project.id}
+						projectAgent={project.defaultAgent}
 						catalogKey={String(req.seq)}
 						initialPrompt={req.prompt}
 						autoFocus

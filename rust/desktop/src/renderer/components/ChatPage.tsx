@@ -79,6 +79,8 @@ import { ChatInspector } from "./ChatInspector";
 import { useEdgePeek } from "./EdgePeek";
 import { ChatMarkdown, OpenFile } from "./ChatMarkdown";
 import { harnessName, plainChatName } from "../lib/composer-settings";
+import { sendKeyLabel, sends, useSendKey } from "../lib/send-key";
+import { setupProblem } from "../lib/workspace";
 import { AgentModelPicker, EffortPicker, PermissionPicker, PlanPill } from "./ComposerSettings";
 import { MessageFiles, useAttachments } from "./Attachments";
 import { MessageImages, rememberSentImages } from "./ChatImages";
@@ -260,6 +262,11 @@ export function ChatPage({ session, daemon }: { session: SessionView; daemon: Da
 								{session.provisionError ? (
 									<Banner tone="error" title="The agent did not start.">
 										<pre className="m-0 max-h-48 overflow-auto font-mono text-caption whitespace-pre-wrap text-muted-foreground">{session.provisionError}</pre>
+									</Banner>
+								) : null}
+								{setupProblem(session) ? (
+									<Banner tone="info" title="The worktree's setup did not finish. The agent works without it.">
+										<pre className="m-0 max-h-48 overflow-auto font-mono text-caption whitespace-pre-wrap text-muted-foreground">{setupProblem(session)}</pre>
 									</Banner>
 								) : null}
 								{error ? <Banner tone="error" title={error} /> : null}
@@ -899,9 +906,10 @@ export function Composer({
 	// queues the command like any message, so it runs after the turn.
 	const slash = useSlashMenu({ text, setText, area, source: { sessionId }, enabled: !plain && online && disabledReason === null });
 
+	const sendKey = useSendKey();
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (slash.onKeyDown(e)) return;
-		if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+		if (sends(e, e.nativeEvent.isComposing, sendKey)) {
 			e.preventDefault();
 			void send();
 		}
@@ -963,7 +971,7 @@ export function Composer({
 							<Button
 								size="icon-sm"
 								aria-label="Send"
-								title="Send (Enter)"
+								title={`Send (${sendKeyLabel(sendKey)})`}
 								onClick={() => void send()}
 								disabled={(!text.trim() && attachments.empty) || sending || attachments.adding || disabledReason !== null}
 							>

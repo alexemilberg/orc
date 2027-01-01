@@ -50,6 +50,8 @@ export interface UpdaterOptions {
 	/** Where the updater keeps its files: `<root>/updater`. */
 	root: string;
 	onState: (state: UpdateState) => void;
+	/** Whether an update downloads once it is found; else it waits for {@link AppUpdater.download}. */
+	autoDownload: boolean;
 	/** Runs before the installer starts (stop the daemon, so its files can be replaced). */
 	beforeInstall: () => Promise<void>;
 }
@@ -102,9 +104,9 @@ export class AppUpdater {
 			warn: (message?: unknown) => this.log("warn", message),
 			error: (message?: unknown) => this.log("error", message),
 		};
-		updater.autoDownload = true;
+		updater.autoDownload = opts.autoDownload;
 		updater.autoInstallOnAppQuit = true;
-		updater.on("update-available", (info) => this.set({ phase: "downloading", version: info.version, percent: 0 }));
+		updater.on("update-available", (info) => this.set(updater.autoDownload ? { phase: "downloading", version: info.version, percent: 0 } : { phase: "available", version: info.version }));
 		updater.on("download-progress", (progress) => {
 			if (this.state.phase === "downloading") this.set({ phase: "downloading", version: this.state.version, percent: Math.floor(progress.percent) });
 		});
@@ -159,8 +161,26 @@ export class AppUpdater {
 				return;
 			}
 			updater.setFeedURL({ provider: "generic", url: feedUrl(this.opts.repo, next.tag) });
-			// Downloads on its own (autoDownload); the events above track it.
+			// Downloads on its own if it may (autoDownload); the events above track it.
 			await updater.checkForUpdates();
+		} catch (error) {
+			this.fail(error);
+		}
+	}
+
+	/** Switched on, an update already found downloads now. */
+	setAutoDownload(on: boolean): void {
+		if (!this.updater) return;
+		this.updater.autoDownload = on;
+		if (on) void this.download();
+	}
+
+	/** Downloads the update that was found. */
+	async download(): Promise<void> {
+		if (!this.updater || this.state.phase !== "available") return;
+		this.set({ phase: "downloading", version: this.state.version, percent: 0 });
+		try {
+			await this.updater.downloadUpdate();
 		} catch (error) {
 			this.fail(error);
 		}

@@ -16,7 +16,7 @@ export function openChatInNewWindow(session: Pick<SessionView, "id" | "projectId
 /**
  * The right-click menu on a chat row: open it in a new window, archive or
  * unarchive it, or mark it done (the daemon ends it and removes its worktree
- * 12 hours later). A chat marked done offers Undo done and End now instead.
+ * the set time later). A chat marked done offers Undo done and End now instead.
  * `children` is the row; it must be a single element that takes a ref.
  */
 export function ChatContextMenu({ session, children }: { session: SessionView; children: ReactNode }) {

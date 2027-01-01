@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Switch } from "@/components/ui/switch";
 import type { NotificationSettings } from "../../shared/notifications";
 import { getBridge } from "../bridge";
-import { SettingsGroup, SettingsRow } from "./SettingsDialog";
+import { SettingsError, SettingsGroup, SettingsRow } from "./SettingsRows";
 
 /** Settings → Notifications. The main process keeps the choices: it shows the notifications. */
 export function NotificationsSection() {
@@ -51,12 +51,16 @@ export function NotificationsSection() {
 						onCheckedChange={(on) => void change("finished", on)}
 					/>
 				</SettingsRow>
+				<SettingsRow label="Play a sound">
+					<Switch
+						aria-label="Play a sound with notifications"
+						disabled={!settings || !(settings.needsInput || settings.finished)}
+						checked={settings?.sound ?? false}
+						onCheckedChange={(on) => void change("sound", on)}
+					/>
+				</SettingsRow>
 			</SettingsGroup>
-			{error ? (
-				<p role="alert" className="-mt-3 px-(--settings-row-inset) text-control text-error">
-					{error}
-				</p>
-			) : null}
+			{error ? <SettingsError>{error}</SettingsError> : null}
 		</>
 	);
 }
